@@ -548,7 +548,14 @@ async function renderCall(id) {
   };
   let showBeats = false;
   const beatsBox = h('div');
-  const drawBeats = () => beatsBox.replaceChildren(...(showBeats ? [h('div', { class: 'beats' },
+  // The habit carried into this call from the last one, how it went, and the next one.
+  const fr = c.focus || c.analysis?._focus || null;
+  const focusRows = fr ? [
+    fr.label && fr.result !== 'none' ? h('div', { class: 'beats-focus' }, h('b', {}, 'Focus this call: '), fr.label,
+      h('span', { class: `beats-focus-r ${fr.result}` }, fr.result === 'done' ? ` · done, ${fr.streak} in a row` : fr.result === 'missed' ? ' · missed' : ' · not for this call')) : null,
+    fr.next && fr.next.label ? h('div', { class: 'beats-focus' }, h('b', {}, 'Focus next call: '), fr.next.label) : null,
+  ] : [];
+  const drawBeats = () => beatsBox.replaceChildren(...(showBeats ? [h('div', { class: 'beats' }, ...focusRows,
     h('ul', { class: 'checks' }, [...(c.checklist || []).filter((i) => !i.skipped), ...(c.checklist || []).filter((i) => i.skipped)].map((i) => checkRow(i, false))),
     (c.objections || []).length ? h('div', { class: 'beats-obj' }, c.objections.map((o) => h('div', {}, h('b', {}, o.title), o.quote ? ` “${o.quote}”` : ''))) : null)] : []));
   const metaBits = [

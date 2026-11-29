@@ -1002,6 +1002,9 @@ body.viewing-as #main { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--acc
 .checks li.skipped .label { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--line-2); }
 .checks li.skipped .ev { font-style: normal; }
 .checks .ev.revoked { font-style: normal; }
+.beats-focus { font-size: 13px; color: var(--text-2); margin: 0 0 6px; }
+.beats-focus b { font-weight: 600; color: var(--text); }
+.beats-focus-r.done { color: var(--green, var(--text-2)); }
 .checks .box.skip-box { border-style: dashed; }
 .checks .skip-link { flex: none; align-self: center; opacity: 0; transition: opacity 0.12s; }
 .checks li:hover .skip-link, .checks .skip-link:focus-visible { opacity: 1; }

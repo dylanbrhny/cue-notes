@@ -78,10 +78,10 @@ document.addEventListener('mouseup', () => {
 
 function structureKey() {
   const base = [state.mode, state.collapsed, state.idleOpacity, showList, objMore, !!justDone, showBrief];
-  if (state.mode !== 'live') return JSON.stringify([...base, state.app, state.title, state.presets, state.event && state.event.title, state.dreamScore]);
+  if (state.mode !== 'live') return JSON.stringify([...base, state.app, state.title, state.presets, state.event && state.event.title, state.dreamScore, state.focus]);
   const s = state.snapshot;
   return JSON.stringify([...base, state.callMode, state.title, state.warning, state.setupWarning, s.presetName, state.askEnd && state.askEnd.at, state.sharingWhole, state.shareTip,
-    s.teamNudge && s.teamNudge.at, s.pitchNudge && s.pitchNudge.at,
+    s.teamNudge && s.teamNudge.at, s.pitchNudge && s.pitchNudge.at, s.focusNudge && s.focusNudge.at, s.focus && [s.focus.label, s.focus.done, s.focus.skipped, s.focus.streak],
     s.items.map((i) => [i.id, i.done, i.skipped, i.say]), s.goodNow, s.brief, state.prepping, state.winHint, state.talk && [state.talk.me, state.talk.lately], state.coachNudge && state.coachNudge.at, showBook, bookOpen, s.objection && [s.objection.id, s.objection.at]]);
 }
 
@@ -128,6 +128,7 @@ const views = {
       body: h('select', { class: 'dlg-select', 'aria-label': 'Preset', onchange: (e) => { selectedPreset = e.target.value; render(); } },
         h('optgroup', { label: 'Coach me' }, (state.presets || []).filter((p) => p.kind !== 'notes').map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name))),
         h('optgroup', { label: 'Just take notes' }, (state.presets || []).filter((p) => p.kind === 'notes').map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name)))),
+      after: state.focus && chosen && (state.focus.presets || []).includes(chosen.id) ? focusLine({ label: state.focus.label }) : null,
       primary: ['Start', () => call('prompt:answer', { start: true, presetId: selectedPreset })],
       secondary: ['Not now', () => call('prompt:answer', { start: false })],
     });
@@ -178,11 +179,13 @@ const views = {
     if (state.sharingWhole) parts.push(h('div', { class: 'share-warn', role: 'alert' }, 'You’re sharing your whole screen, so they may see this card. Share a tab or window instead.'));
     else if (state.shareTip) parts.push(h('div', { class: 'share-tip' }, 'Presenting? Share a tab or window, not your entire screen.'));
     if (state.warning) parts.push(h('div', { class: 'warn-line', title: state.warning, onclick: () => call('overlay:open-main', { view: 'settings' }) }, state.warning));
+    if (s.focus && !s.focus.skipped) parts.push(focusLine(s.focus));
     if (state.talk) parts.push(talkBar(state.talk));
     if (state.coachNudge && !s.teamNudge) parts.push(h('div', { class: 'coach', role: 'status' }, h('span', { class: 'grow' }, state.coachNudge.text)));
     if (s.teamNudge) parts.push(teamNudge(s.teamNudge));
     if (showBook) { parts.push(playbook()); return parts; }
-    if (s.pitchNudge && !s.teamNudge) parts.push(h('div', { class: 'pitch', role: 'status' }, h('span', { class: 'pitch-ico', html: ICON.target }), h('span', { class: 'grow' }, s.pitchNudge), ib('x', 'Dismiss', () => call('call:dismiss-nudge'))));
+    if (s.focusNudge && !s.teamNudge) parts.push(h('div', { class: 'pitch', role: 'status' }, h('span', { class: 'pitch-ico', html: ICON.target }), h('span', { class: 'grow' }, s.focusNudge.text), ib('x', 'Dismiss', () => call('call:dismiss-nudge'))));
+    else if (s.pitchNudge && !s.teamNudge) parts.push(h('div', { class: 'pitch', role: 'status' }, h('span', { class: 'pitch-ico', html: ICON.target }), h('span', { class: 'grow' }, s.pitchNudge), ib('x', 'Dismiss', () => call('call:dismiss-nudge'))));
     if (s.objection) parts.push(objection(s.objection));
     else if (s.brief || state.prepping) parts.push(briefStrip(s.brief));
     if (showList) parts.push(fullList(s));
@@ -190,6 +193,14 @@ const views = {
     return parts;
   },
 };
+
+// The one habit carried from the rep's last call: on the card all call, ticked like a beat.
+function focusLine(f) {
+  return h('div', { class: `focus-line ${f.done ? 'done' : ''}`, title: 'The one habit from your last call. It changes after you do it on 3 calls in a row.' },
+    h('span', { class: 'focus-k' }, f.done ? 'Focus done' : 'Your focus'),
+    h('span', { class: 'focus-t' }, f.label),
+    f.streak ? h('span', { class: 'focus-n' }, `${f.streak} in a row`) : null);
+}
 
 // You vs them, by time actually spoken (green when they're doing most of the talking).
 function talkBar(t) {
@@ -230,7 +241,7 @@ function statusDot() {
 
 // Every non-live state uses the same small dialog: Cue mark, title, one line
 // of detail, optional picker, then the buttons.
-function dialog({ title, sub = null, body = null, primary = null, secondary = null, close = null, spin = false }) {
+function dialog({ title, sub = null, body = null, after = null, primary = null, secondary = null, close = null, spin = false }) {
   return [h('div', { class: 'dlg' },
     h('div', { class: 'dlg-head' },
       spin ? h('span', { class: 'spin' }) : h('img', { class: 'mark', src: 'assets/logo.svg', alt: '' }),
@@ -238,6 +249,7 @@ function dialog({ title, sub = null, body = null, primary = null, secondary = nu
       close ? ib('x', 'Close', close) : null),
     sub ? h('div', { class: 'dlg-sub' }, sub) : null,
     body,
+    after,
     primary || secondary ? h('div', { class: 'dlg-row' },
       primary ? h('button', { class: 'btn-go', onclick: primary[1] }, primary[0]) : null,
       secondary ? h('button', { class: 'btn-ghost', onclick: secondary[1] }, secondary[0]) : null) : null)];
