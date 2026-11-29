@@ -277,7 +277,7 @@ function nextBeat(open) {
     good ? line(good, true) : null,
     good && state.winHint ? h('div', { class: 'win-hint' }, state.winHint) : null,
     ...(good ? rest.slice(0, 2) : rest.slice(0, 3)).map((i) => line(i, false)),
-    (good ? rest.length > 2 : rest.length > 3) ? h('div', { class: 'then' }, `+${rest.length - (good ? 2 : 3)} more`) : null);
+    (good ? rest.length > 2 : rest.length > 3) ? h('button', { class: 'then', title: 'Show every beat', onclick: () => { showList = true; showBook = false; showBrief = false; render(); } }, `+${rest.length - (good ? 2 : 3)} more`) : null);
 }
 
 // "Not for this call": the beat leaves the count (bring it back from the full list).
