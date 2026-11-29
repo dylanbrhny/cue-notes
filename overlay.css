@@ -1,17 +1,19 @@
 /* The cue card: a small dark panel that lives in a corner of the screen.
-   Always dark, so it reads the same over any window. */
+   Always Cue's charcoal, so it reads the same over any window and in every theme.
+   Green is kept for what the coach means by it: covered, listening, talk time.
+   :root[data-theme] so these beat theme.css's tokens of the same name (--ink). */
 
-:root {
-  --hud: rgba(11, 17, 32, 0.95);
-  --hud-hover: rgba(255, 255, 255, 0.07);
-  --hud-line: rgba(255, 255, 255, 0.10);
-  --ink: rgba(255, 255, 255, 0.92);
-  --ink-2: rgba(255, 255, 255, 0.66);
-  --ink-3: rgba(255, 255, 255, 0.42);
-  --mint: #34d399;
-  --mint-soft: rgba(52, 211, 153, 0.14);
-  --amber: #fbbf24;
-  --amber-soft: rgba(251, 191, 36, 0.11);
+:root, :root[data-theme] {
+  --hud: rgba(21, 23, 21, 0.93);
+  --hud-hover: rgba(255, 255, 240, 0.07);
+  --hud-line: rgba(255, 255, 240, 0.10);
+  --ink: #f3f1eb;
+  --ink-2: #a6a39b;
+  --ink-3: #6f6c66;
+  --mint: #62d69a;
+  --mint-soft: rgba(98, 214, 154, 0.14);
+  --amber: #f2b65c;
+  --amber-soft: rgba(242, 182, 92, 0.12);
   --w: 264px;
 }
 
@@ -175,51 +177,31 @@ body.snap { background: #d9d6cf; }
 .mark { width: 16px; height: 16px; border-radius: 4px; flex: none; }
 .bar .mark { margin-right: 2px; }
 .pill-in .mark { margin-left: -3px; }
-.dlg { display: grid; gap: 8px; padding: 10px 10px 10px 12px; -webkit-app-region: drag; }
+.dlg { display: grid; gap: 8px; padding: 12px; -webkit-app-region: drag; }
 .dlg-head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
 .dlg-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dlg-sub { margin-top: -5px; padding-left: 24px; font-size: 11.5px; color: var(--ink-2); line-height: 1.35; }
-.dlg-select { -webkit-app-region: no-drag; width: 100%; height: 28px; border: 1px solid var(--hud-line); background: rgba(255,255,255,0.05); color: var(--ink); border-radius: 8px; padding: 0 6px; font-size: 12px; }
+.dlg-sub { margin-top: -4px; padding-left: 24px; font-size: 12px; color: var(--ink-2); line-height: 1.4; }
+.dlg-select { -webkit-app-region: no-drag; width: 100%; height: 32px; border: 1px solid rgba(255, 255, 240, 0.14); background: rgba(255, 255, 240, 0.04); color: var(--ink); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 12.5px; }
 .dlg-select option, .dlg-select optgroup { color: #111; }
-.dlg-row { display: flex; gap: 6px; -webkit-app-region: no-drag; }
-.btn-go, .btn-ghost { -webkit-app-region: no-drag; height: 30px; border-radius: 8px; border: 0; font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 0 12px; }
-.btn-go { flex: 1; background: var(--mint); color: #0f1510; }
-.btn-go:hover { filter: brightness(1.07); }
-.btn-ghost { background: rgba(255,255,255,0.07); color: var(--ink); font-weight: 500; }
-.btn-ghost:hover { background: rgba(255,255,255,0.12); }
+.dlg-row { display: flex; gap: 8px; -webkit-app-region: no-drag; }
+.btn-go, .btn-ghost { -webkit-app-region: no-drag; height: 32px; border-radius: 999px; border: 0; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; padding: 0 16px; transition: background 0.12s, color 0.12s; }
+.btn-go { flex: 1; background: #fcfcf8; color: #292929; }
+.btn-go:hover { background: #e5e4de; }
+.btn-ghost { background: transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 240, 0.14); color: var(--ink-2); }
+.btn-ghost:hover { background: rgba(255, 255, 240, 0.06); color: var(--ink); }
+.btn-go:focus-visible, .btn-ghost:focus-visible, .dlg-select:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 .dlg .spin { width: 14px; height: 14px; margin: 1px; }
 /* soft swap between states */
-.card.swap { animation: card-in 180ms cubic-bezier(.2,.8,.2,1); }
-@keyframes card-in { from { opacity: 0; transform: translateY(3px) scale(0.985); } to { opacity: 1; transform: none; } }
+.card.swap { animation: card-in 220ms cubic-bezier(.16,1,.3,1); }
+@keyframes card-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 .next .label.good { color: var(--mint); }
 .next .beat.small .txt { font-size: 12px; color: var(--ink-2); font-weight: 500; }
 .next .beat.small { margin-top: 3px; }
 
-/* ---- synapsemfg.com look ---- */
-.card { font-family: var(--font); border-color: rgba(255, 255, 255, 0.12); box-shadow: 0 10px 30px rgba(2, 6, 18, 0.55), 0 0 0 1px rgba(74, 158, 255, 0.06), 0 0 24px rgba(74, 158, 255, 0.07); }
+.card { font-family: var(--font); }
 .dlg-title, .obj .top b, .obj h3 { font-family: var(--font-display); font-weight: 400; letter-spacing: 0.01em; }
-.dlg-title { font-size: 14px; }
-.btn-go { background: rgba(74, 158, 255, 0.16); color: #7ab8ff; border: 1px solid rgba(74, 158, 255, 0.42); box-shadow: 0 0 16px rgba(74, 158, 255, 0.16); transition: box-shadow 0.25s cubic-bezier(.16,1,.3,1), background 0.2s; }
-.btn-go:hover { filter: none; background: rgba(74, 158, 255, 0.24); box-shadow: 0 0 0 1px rgba(74, 158, 255, 0.5), 0 0 26px rgba(74, 158, 255, 0.3); }
-.btn-ghost { background: transparent; border: 1px solid rgba(255, 255, 255, 0.14); color: var(--ink-2); }
-.btn-ghost:hover { background: rgba(255, 255, 255, 0.06); color: var(--ink); }
-.dlg-select { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.14); }
-.status { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5); animation: live-pulse 2s infinite; }
-.status.warn, .status.idle { animation: none; }
-@keyframes live-pulse { 70% { box-shadow: 0 0 0 6px rgba(52, 211, 153, 0); } 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); } }
-.card.swap { animation: card-in 0.38s cubic-bezier(.16,1,.3,1); }
-@keyframes card-in { from { opacity: 0; transform: translateY(6px) scale(0.99); } to { opacity: 1; transform: none; } }
-
-/* Widget in the Dark and Light themes: the earlier graphite card with mint buttons. */
-:root[data-theme="dark"], :root[data-theme="light"] {
-  --hud: rgba(21, 23, 21, 0.93); --ink: #f3f1eb; --ink-2: #a6a39b; --ink-3: #6f6c66;
-  --mint: #62d69a; --mint-soft: rgba(98, 214, 154, 0.14); --amber: #f2b65c; --amber-soft: rgba(242, 182, 92, 0.12);
-}
-:root[data-theme="dark"] .card, :root[data-theme="light"] .card { border-color: rgba(255,255,255,0.09); box-shadow: 0 6px 22px rgba(0,0,0,0.28), 0 1px 3px rgba(0,0,0,0.25); }
-:root[data-theme="dark"] .btn-go, :root[data-theme="light"] .btn-go { background: var(--mint); color: #0f1510; border: 0; box-shadow: none; }
-:root[data-theme="dark"] .status, :root[data-theme="light"] .status { animation: none; }
-.btn-go, .btn-ghost { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.01em; font-size: 13px; }
+.dlg-title { font-size: 14px; font-weight: 500; }
 
 /* talk time */
 .talk { display: flex; align-items: center; gap: 8px; margin: 2px 12px 6px; font-size: 10.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }

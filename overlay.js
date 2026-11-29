@@ -124,7 +124,7 @@ const views = {
     const chosen = (state.presets || []).find((p) => p.id === selectedPreset);
     return dialog({
       title: state.event?.title || (chosen?.kind === 'notes' ? 'Take notes?' : 'Call detected'),
-      sub: state.app ? shortApp(state.app) : (state.event ? 'On your calendar now' : null),
+      sub: `${state.app ? shortApp(state.app) : state.event ? 'On your calendar now' : 'Call'} · not recording yet`,
       body: h('select', { class: 'dlg-select', 'aria-label': 'Preset', onchange: (e) => { selectedPreset = e.target.value; render(); } },
         h('optgroup', { label: 'Coach me' }, (state.presets || []).filter((p) => p.kind !== 'notes').map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name))),
         h('optgroup', { label: 'Just take notes' }, (state.presets || []).filter((p) => p.kind === 'notes').map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name)))),
