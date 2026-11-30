@@ -1187,3 +1187,28 @@ body.win .askp-top { padding-top: 44px; }
 }
 @media (hover: none) { .askp-row-del { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .askp-orb.busy { animation: none; } }
+
+/* Add a call / Grade this call (grade.js) */
+.field input[type=datetime-local] { width: auto; min-width: 230px; border: 1px solid var(--line-2); border-radius: 8px; padding: 7px 10px; background: var(--card); font-size: 13.5px; outline: none; color: var(--text); }
+.field input[type=datetime-local]:focus { border-color: var(--focus); }
+.field input[type=number] { max-width: 140px; }
+.src-pick { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); align-self: flex-start; }
+.src-pick button { border: 0; background: transparent; border-radius: 6px; padding: 5px 12px; font-size: 13px; color: var(--text-2); }
+.src-pick button:hover { background: var(--bg-hover); }
+.src-pick button.on { background: var(--bg-hover); color: var(--text); font-weight: 500; }
+.file-chosen { font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.grade-paste { display: flex; flex-direction: column; gap: 8px; }
+.grade-paste textarea { min-height: 180px; font-size: 12.5px; }
+.grade-hint { font-size: 13px; color: var(--text-2); line-height: 1.5; margin: 0 0 14px; }
+.grade-actions { justify-content: flex-end; margin: 4px 0 12px; }
+.grade-working { padding: 18px 16px; }
+.grade-bar .grow { color: var(--text); }
+.speaker-pick { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.speaker-row { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; cursor: pointer; background: var(--card); }
+.speaker-row:hover { background: var(--bg-hover); }
+.speaker-row.on { box-shadow: inset 0 0 0 1px var(--accent); border-color: var(--accent); }
+.speaker-row input { margin-top: 3px; accent-color: var(--green); }
+.speaker-tx { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13.5px; }
+.speaker-tx b { font-weight: 600; }
+.speaker-share { color: var(--text-3); font-size: 12.5px; }
+.speaker-line { color: var(--text-2); font-size: 12.5px; line-height: 1.45; }

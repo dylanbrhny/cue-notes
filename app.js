@@ -159,7 +159,10 @@ async function renderStart() {
     const item = (p) => h('button', { onclick: async () => { menuOpen = false; startKey = ''; await call('call:start', { presetId: p.id }); go({ view: 'live' }); } }, p.name);
     kids.push(h('div', { class: 'menu' },
       presets.some((p) => p.kind !== 'notes') ? h('div', { class: 'menu-label' }, 'Coach me') : null, presets.filter((p) => p.kind !== 'notes').map(item),
-      h('div', { class: 'menu-label' }, 'Just take notes'), [...presets.filter((p) => p.kind === 'notes'), ...templates].map(item)));
+      h('div', { class: 'menu-label' }, 'Just take notes'), [...presets.filter((p) => p.kind === 'notes'), ...templates].map(item),
+      // A call Cue didn't record (a recording or another tool's transcript), graded like a live one.
+      !isClientUser() && !viewAs && presets.some((p) => p.kind !== 'notes') ? [h('div', { class: 'menu-label' }, 'Already had the call'),
+        h('button', { onclick: (e) => { e.stopPropagation(); menuOpen = false; startKey = ''; renderStart(); go({ view: 'add' }); } }, 'Add a call to grade…')] : null));
   }
   $start.replaceChildren(...kids);
 }
@@ -310,6 +313,8 @@ async function renderView() {
   if (v === 'files') return renderFiles();
   if (v === 'signin') return renderSignIn();
   if (v === 'presets') return renderPresets();
+  if (v === 'add') return renderAdd();
+  if (v === 'grade') return renderGrade(route.id);
   if (v === 'settings') return renderSettings();
   if (v === 'ask') return renderAsk();
   return renderHome();
@@ -455,6 +460,7 @@ function checkRow(i, isLive) {
     h('span', { class: 'box', html: i.done ? ICON.check : '' }),
     h('span', { class: 'grow' }, h('span', { class: 'label' }, i.label), i.done && i.evidence ? h('span', { class: 'ev' }, `“${i.evidence}”`) : null,
       !i.done && i.revoked?.reason ? h('span', { class: 'ev revoked', title: i.revoked.evidence ? `Ticked during the call on: “${i.revoked.evidence}”` : null }, `Not counted: ${i.revoked.reason}`) : null,
+      !i.done && i.missed ? h('span', { class: 'ev revoked' }, `Missed: ${i.missed}`) : null,
       !i.done && i.say ? h('span', { class: 'say' }, `For them: ${i.say}`) : null),
     isLive && !i.done ? h('button', { class: 'link-btn skip-link', title: 'Not for this call (doesn’t count against you)', onclick: (e) => { e.stopPropagation(); call('call:skip', { id: i.id, skip: true }); } }, 'Not for this call') : null);
 }
@@ -490,6 +496,9 @@ async function renderCall(id) {
   const names = c.mine === false && c.owner ? { me: c.owner.split(' ')[0], them: 'Them' } : { me: 'You', them: 'Them' };
 
   if (undoRewrite && undoRewrite.id !== id) undoRewrite = null;
+  // Shown once, right after the grade: reopening the call later doesn't bring it back.
+  const justGraded = gradeNote && gradeNote.id === id ? gradeNote.text : null;
+  gradeNote = null;
   // Everything that isn't the notes lives in one quiet "…" menu.
   // Rewriting keeps what you had if the AI can't write new notes, and can be undone.
   const rewrite = async (presetId = null, templateName = '') => {
@@ -530,6 +539,9 @@ async function renderCall(id) {
     menuOpenHere && menuPage === 'main' ? h('div', { class: 'pop menu-pop right' },
       menuItem(c.aiNotes ? 'Rewrite notes' : 'Write notes with AI', () => rewrite()),
       isClientUser() ? null : h('button', { type: 'button', onclick: (e) => { e.stopPropagation(); pickTemplate(); } }, 'Rewrite with another template…'),
+      // A notes-only call graded against a coaching preset afterwards (src/renderer/grade.js).
+      c.mode === 'notes' && c.status === 'done' && !WEB && !viewAs && !isClientUser() && (c.transcript || []).length && (c.mine !== false || viewer()?.role === 'admin')
+        ? menuItem('Grade this call…', () => go({ view: 'grade', id })) : null,
       c.aiNotes || c.myNotes ? menuItem('Copy as Markdown', async () => { np?.flush?.(); const ok = await navigator.clipboard.writeText(noteMarkdown(c)).then(() => true, () => false); flashMenu(ok ? 'Notes copied as Markdown' : 'Copy failed'); }) : null,
       c.aiNotes || c.myNotes || (c.transcript || []).length ? menuItem('Download notes (.md)', () => { np?.flush?.(); downloadText(fileNameFor(c), `${noteMarkdown(c)}${(c.transcript || []).length ? `\n## Transcript\n\n${transcriptText(c, names)}\n` : ''}`); }) : null,
       authState.user && !isClientUser() ? menuItem('Attach files', attach) : null,
@@ -555,7 +567,9 @@ async function renderCall(id) {
       h('span', { class: `beats-focus-r ${fr.result}` }, fr.result === 'done' ? ` · done, ${fr.streak} in a row` : fr.result === 'missed' ? ' · missed' : ' · not for this call')) : null,
     fr.next && fr.next.label ? h('div', { class: 'beats-focus' }, h('b', {}, 'Focus next call: '), fr.next.label) : null,
   ] : [];
-  const drawBeats = () => beatsBox.replaceChildren(...(showBeats ? [h('div', { class: 'beats' }, ...focusRows,
+  // Graded after the call from the transcript (Add a call, or Grade this call): no live card ran.
+  const gradedRow = c.gradedAt || c.graded ? h('div', { class: 'beats-focus' }, 'Graded after the call from the whole transcript.') : null;
+  const drawBeats = () => beatsBox.replaceChildren(...(showBeats ? [h('div', { class: 'beats' }, gradedRow, ...focusRows,
     h('ul', { class: 'checks' }, [...(c.checklist || []).filter((i) => !i.skipped), ...(c.checklist || []).filter((i) => i.skipped)].map((i) => checkRow(i, false))),
     (c.objections || []).length ? h('div', { class: 'beats-obj' }, c.objections.map((o) => h('div', {}, h('b', {}, o.title), o.quote ? ` “${o.quote}”` : ''))) : null)] : []));
   const metaBits = [
@@ -589,6 +603,10 @@ async function renderCall(id) {
       renderCall(id);
     } }, 'Undo'),
     h('button', { class: 'icon-btn', title: 'Dismiss', html: ICON.x, onclick: () => { undoRewrite = null; undoBar.remove(); } })) : null;
+  // Just graded: how it went and what happened to the focus habit.
+  const gradeBar = justGraded ? h('div', { class: 'banner grade-bar' },
+    h('span', { class: 'grow' }, justGraded),
+    h('button', { class: 'icon-btn', title: 'Dismiss', html: ICON.x, onclick: () => gradeBar.remove() })) : null;
 
   const page = h('div', { class: 'call-page' },
     h('div', { class: 'call-top' },
@@ -612,6 +630,7 @@ async function renderCall(id) {
       c.status === 'interrupted' || c.status === 'live' ? h('span', { class: 'meta-warn' }, 'Interrupted') : null),
     beatsBox,
     undoBar,
+    gradeBar,
     body,
     filesRow,
     authState.user && !isClientUser() && !viewAs && c.status !== 'live' && c.status !== 'writing' ? h('div', { class: 'ask-dock' }, askPanel({ callId: c.id, compact: true, dock: true })) : null);
