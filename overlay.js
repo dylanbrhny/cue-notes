@@ -78,11 +78,11 @@ document.addEventListener('mouseup', () => {
 
 function structureKey() {
   const base = [state.mode, state.collapsed, state.idleOpacity, showList, objMore, !!justDone, showBrief];
-  if (state.mode !== 'live') return JSON.stringify([...base, state.app, state.title, state.presets, state.event && state.event.title, state.dreamScore, state.focus]);
+  if (state.mode !== 'live') return JSON.stringify([...base, state.app, state.title, state.presets, state.event && state.event.title, state.dreamScore, state.focus, state.brief]);
   const s = state.snapshot;
   return JSON.stringify([...base, state.callMode, state.title, state.warning, state.setupWarning, s.presetName, state.askEnd && state.askEnd.at, state.sharingWhole, state.shareTip,
     s.teamNudge && s.teamNudge.at, s.pitchNudge && s.pitchNudge.at, s.focusNudge && s.focusNudge.at, s.focus && [s.focus.label, s.focus.done, s.focus.skipped, s.focus.streak],
-    s.items.map((i) => [i.id, i.done, i.skipped, i.say]), s.goodNow, s.brief, state.prepping, state.winHint, state.talk && [state.talk.me, state.talk.lately], state.coachNudge && state.coachNudge.at, showBook, bookOpen, s.objection && [s.objection.id, s.objection.at]]);
+    s.items.map((i) => [i.id, i.done, i.skipped, i.say]), s.goodNow, s.brief, state.prepping, state.callBrief && [state.callBrief.id, state.callBrief.builtAt], state.winHint, state.talk && [state.talk.me, state.talk.lately], state.coachNudge && state.coachNudge.at, showBook, bookOpen, s.objection && [s.objection.id, s.objection.at]]);
 }
 
 function update() {
@@ -128,7 +128,7 @@ const views = {
       body: h('select', { class: 'dlg-select', 'aria-label': 'Preset', onchange: (e) => { selectedPreset = e.target.value; render(); } },
         h('optgroup', { label: 'Coach me' }, (state.presets || []).filter((p) => p.kind !== 'notes').map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name))),
         h('optgroup', { label: 'Just take notes' }, (state.presets || []).filter((p) => p.kind === 'notes').map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name)))),
-      after: state.focus && chosen && (state.focus.presets || []).includes(chosen.id) ? focusLine({ label: state.focus.label }) : null,
+      after: [promptBrief(state.brief), state.focus && chosen && (state.focus.presets || []).includes(chosen.id) ? focusLine({ label: state.focus.label }) : null],
       primary: ['Start', () => call('prompt:answer', { start: true, presetId: selectedPreset })],
       secondary: ['Not now', () => call('prompt:answer', { start: false })],
     });
@@ -187,7 +187,7 @@ const views = {
     if (s.focusNudge && !s.teamNudge) parts.push(h('div', { class: 'pitch', role: 'status' }, h('span', { class: 'pitch-ico', html: ICON.target }), h('span', { class: 'grow' }, s.focusNudge.text), ib('x', 'Dismiss', () => call('call:dismiss-nudge'))));
     else if (s.pitchNudge && !s.teamNudge) parts.push(h('div', { class: 'pitch', role: 'status' }, h('span', { class: 'pitch-ico', html: ICON.target }), h('span', { class: 'grow' }, s.pitchNudge), ib('x', 'Dismiss', () => call('call:dismiss-nudge'))));
     if (s.objection) parts.push(objection(s.objection));
-    else if (s.brief || state.prepping) parts.push(briefStrip(s.brief));
+    else if (s.brief || state.prepping || state.callBrief) parts.push(briefStrip(s.brief, state.callBrief, state.prepping));
     if (showList) parts.push(fullList(s));
     else if (!s.objection) parts.push(nextBeat(open));
     return parts;
@@ -316,15 +316,37 @@ function fullList(s) {
 }
 
 // Who they are, from the prep before the call (their website and our past calls).
-function briefStrip(b) {
-  if (!b) return h('div', { class: 'brief pending' }, h('span', { class: 'spin-s' }), 'Fitting the beats to this prospect…');
-  const first = b.lines[0] || b.headsUp[0] || '';
+// The Salesforce brief (who booked it, their size, what they want, their pain) on the Call
+// detected card: a few short lines before the call starts.
+function promptBrief(b) {
+  if (!b || !(b.lines || []).length) return null;
+  return h('div', { class: 'pbrief', title: 'From Salesforce, the booking form and their website. "est." marks an estimate.' },
+    b.lines.slice(0, 4).map((l) => h('div', { class: 'pbrief-l' }, l)));
+}
+
+const estOf = (f) => (f.basis === 'estimate' ? `${f.v} (est.)` : f.v);
+// About them: the Salesforce brief (cb) and the beats fitted to them (b, from prep). Either
+// can be missing; prepping means the fitting is still running.
+function briefStrip(b, cb = null, prepping = false) {
+  if (!b && !cb) return h('div', { class: 'brief pending' }, h('span', { class: 'spin-s' }), 'Fitting the beats to this prospect…');
+  const x = cb?.brief || {};
+  const crm = cb ? [
+    ...(cb.lines || []).map((l) => ['', l]),
+    ...(x.facts || []).filter((f) => f.k === 'Sells' || f.k === 'Project value').map((f) => ['', `${f.k === 'Sells' ? 'Sells' : 'One project'}: ${estOf(f)}`]),
+    ...(x.history || []).map((l) => ['', `Before: ${l}`]),
+    ...(x.watch || []).map((l) => ['heads', l]),
+    x.opener ? ['', `Open with: ${x.opener}`] : null,
+  ].filter(Boolean) : [];
+  const fitted = b ? [...b.lines.map((l) => ['', l]), ...b.headsUp.map((l) => ['heads', l])] : [];
+  const first = (cb?.lines || [])[0] || (b && (b.lines[0] || b.headsUp[0])) || '';
   return h('div', { class: `brief ${showBrief ? 'open' : ''}` },
-    h('button', { class: 'brief-top', 'aria-expanded': String(showBrief), title: showBrief ? 'Hide' : 'About them, from their website and past calls', onclick: () => { showBrief = !showBrief; if (showBrief) showList = false; render(); } },
-      h('span', { class: 'brief-k' }, b.name || b.domain || 'About them'),
+    h('button', { class: 'brief-top', 'aria-expanded': String(showBrief), title: showBrief ? 'Hide' : 'About them, from Salesforce, their website and past calls', onclick: () => { showBrief = !showBrief; if (showBrief) showList = false; render(); } },
+      h('span', { class: 'brief-k' }, cb?.company || b?.name || b?.domain || 'About them'),
       h('span', { class: 'brief-one' }, showBrief ? '' : first),
       h('span', { class: 'brief-chev', html: ICON.up })),
-    showBrief ? h('ul', { class: 'brief-lines' }, b.lines.map((l) => h('li', {}, l)), b.headsUp.map((l) => h('li', { class: 'heads' }, l))) : null);
+    showBrief ? h('ul', { class: 'brief-lines' },
+      [...crm, ...(crm.length && fitted.length ? [['sep', '']] : []), ...fitted].map(([k, l]) => (k === 'sep' ? h('li', { class: 'sep' }) : h('li', { class: k }, l))),
+      !b && prepping ? h('li', { class: 'pend' }, h('span', { class: 'spin-s' }), 'Fitting the beats to this prospect…') : null) : null);
 }
 
 function objection(o) {

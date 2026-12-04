@@ -185,7 +185,7 @@ body.snap { background: #d9d6cf; }
 .mark { width: 16px; height: 16px; border-radius: 4px; flex: none; }
 .bar .mark { margin-right: 2px; }
 .pill-in .mark { margin-left: -3px; }
-.dlg { display: grid; gap: 8px; padding: 12px; -webkit-app-region: drag; }
+.dlg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; -webkit-app-region: drag; } /* one column, never wider than the card: a long calendar title or brief line wraps or clips */
 .dlg-head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
 .dlg-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dlg-sub { margin-top: -4px; padding-left: 24px; font-size: 12px; color: var(--ink-2); line-height: 1.4; }
@@ -274,3 +274,9 @@ body.snap { background: #d9d6cf; }
 .list { max-height: 420px; overflow-y: auto; }
 .brief-lines { max-height: 220px; overflow-y: auto; -webkit-app-region: no-drag; }
 .obj ~ .list { max-height: 230px; }
+
+/* The Salesforce brief on the Call detected card, and its parts on the live card */
+.pbrief { margin: -2px 6px 6px; padding: 6px 8px; border-radius: 8px; background: var(--hud-hover); display: grid; gap: 2px; font-size: 12px; line-height: 1.35; color: var(--ink-2); }
+.pbrief-l:first-child { color: var(--ink); font-weight: 500; }
+.brief-lines .sep { height: 1px; background: var(--hud-hover); margin: 2px 0; list-style: none; }
+.brief-lines .pend { display: flex; align-items: center; gap: 6px; color: var(--ink-3); list-style: none; }
