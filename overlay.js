@@ -211,7 +211,7 @@ function talkBar(t) {
   const who = (state.people || []).length ? (state.people.length === 1 ? state.people[0].split(' ')[0] : `${state.people.length} others`) : 'Them';
   return h('div', { class: `talk ${tone}`, title: `Talk time so far: you ${t.me}%, them ${100 - t.me}%${t.lately != null ? `. Last 3 minutes: you ${t.lately}%` : ''}${t.phase ? `. ${t.phase}: aim for about ${target}%` : ''}` },
     h('span', { class: 'talk-l' }, `You ${share}%`),
-    h('span', { class: 'talk-bar' }, h('i', { style: `width:${share}%` }), t.target ? h('b', { class: 'talk-aim', style: `left:${target}%` }) : null),
+    h('span', { class: 'talk-bar' }, h('i', { style: `transform:scaleX(${Math.max(0, Math.min(100, share)) / 100})` }), t.target ? h('b', { class: 'talk-aim', style: `left:${target}%` }) : null),
     h('span', { class: 'talk-r' }, t.phase ? `${t.phase} · aim ${target}%` : `${who} ${100 - share}%`));
 }
 

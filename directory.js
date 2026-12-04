@@ -121,6 +121,13 @@ function personIcon(p, size) {
   return h('span', { class: `avatar ${size > 30 ? 'big' : ''}` }, (p.name || email || '?')[0].toUpperCase());
 }
 
+// A title like "Closing call · 2:08 AM" next to the row's own 2:08 AM: show it once (the stored title is untouched).
+function shownTitle(c) {
+  const t = c.title || '';
+  const tail = ` · ${timeOf(c.startedAt)}`;
+  return t.endsWith(tail) && t.length > tail.length ? t.slice(0, -tail.length) : t;
+}
+
 function callRows(meetings, { showOwner = true } = {}) {
   const out = [];
   let lastDay = null;
@@ -141,7 +148,7 @@ function callRows(meetings, { showOwner = true } = {}) {
           onmousedown: (e) => e.stopPropagation(),
           onclick: (e) => { e.stopPropagation(); e.preventDefault(); toggleSelected(c.id); } })),
       h('span', { class: 'ci-main' },
-        h('span', { class: 'ci-title' }, liveNow ? h('i', { class: 'live-dot' }) : null, c.outcome === 'won' || c.outcome === 'lost' ? h('span', { class: `oc-pill ${c.outcome}` }, c.outcome === 'won' ? 'Won' : 'Lost') : null, c.visibility === 'private' ? h('span', { class: 'lock inline', html: ICON.lock }) : null, c.title || 'Untitled call'),
+        h('span', { class: 'ci-title' }, liveNow ? h('i', { class: 'live-dot' }) : null, c.outcome === 'won' || c.outcome === 'lost' ? h('span', { class: `oc-pill ${c.outcome}` }, c.outcome === 'won' ? 'Won' : 'Lost') : null, c.visibility === 'private' ? h('span', { class: 'lock inline', html: ICON.lock }) : null, shownTitle(c) || 'Untitled call'),
         sub ? h('span', { class: 'ci-sub' }, sub) : null),
       h('span', { class: 'ci-time' }, timeOf(c.startedAt)),
       rowActions(c));

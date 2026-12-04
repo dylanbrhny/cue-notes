@@ -41,6 +41,7 @@ const loadTeamEmails = () => call('team:emails').then((l) => { if (Array.isArray
 // Line icons drawn like the Master Inbox's (24px grid, 1.6 stroke).
 const lineIcon = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const ICON = {
+  learn: lineIcon('M22 10 12 5 2 10l10 5 10-5z M6 12v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5'),
   check: '<svg viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   home: lineIcon('M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z'),
   calls: lineIcon('M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8'),
@@ -186,7 +187,7 @@ function renderNav() {
   // Like the Master Inbox: where you work at the top, setup at the bottom of the sidebar.
   const $foot = document.getElementById('foot-nav');
   if (isClientUser()) { $nav.replaceChildren(item('home', 'Home', 'home')); $foot.replaceChildren(item('settings', 'Settings', 'settings')); return; }
-  $nav.replaceChildren(item('home', 'Home', 'home'), live, authState.user ? item('ask', 'Ask Cue', 'chat') : null, authState.user ? item('wins', 'What wins', 'trophy') : null);
+  $nav.replaceChildren(item('home', 'Home', 'home'), live, authState.user ? item('ask', 'Ask Cue', 'chat') : null, item('learn', 'Learn', 'learn'), authState.user ? item('wins', 'What wins', 'trophy') : null);
   $foot.replaceChildren(item('presets', 'Presets', 'presets'), item('settings', 'Settings', 'settings'),
     viewer()?.role === 'admin' ? item('admin', 'Admin', 'shield') : null);
 }
@@ -317,6 +318,7 @@ async function renderView() {
   if (v === 'grade') return renderGrade(route.id);
   if (v === 'settings') return renderSettings();
   if (v === 'ask') return renderAsk();
+  if (v === 'learn') return renderLearn(route.id);
   return renderHome();
 }
 
@@ -695,7 +697,7 @@ async function renderPresetsInner() {
         ? `notes template · ${(x.sections || []).length} sections${settings.defaultPresetId === x.id ? ' · default' : ''}`
         : `${x.checklist.length} beat${x.checklist.length === 1 ? '' : 's'} · ${(x.objections || []).length} objection${(x.objections || []).length === 1 ? '' : 's'}${settings.defaultPresetId === x.id ? ' · default' : ''}`))),
     h('button', { class: `preset-tab ai-tab ${presetEditing === '__ai' ? 'on' : ''}`, onclick: () => { presetEditing = '__ai'; renderPresets(); } },
-      h('span', { html: ICON.pen, style: 'display:inline-grid;width:14px;height:14px;vertical-align:-2px;margin-right:6px' }), 'Generate with AI'),
+      h('span', { html: ICON.pen, style: 'display:inline-grid;width:16px;height:16px;vertical-align:-3px;margin-right:8px' }), 'Generate with AI'),
     h('button', { class: 'preset-tab', onclick: async () => {
       const np = { id: uniqueId('new-preset', presets), name: 'New preset', description: '', checklist: [], objections: [] };
       presets.push(np); presetEditing = np.id; await call('presets:save', presets); renderPresets();
@@ -761,7 +763,7 @@ async function renderPresetsInner() {
     presets[presets.indexOf(p)] = np;
     await call('presets:save', presets); presetsChanged(); renderPresets();
   } }, 'Improve with AI');
-  const improveRow = h('div', { class: 'improve' }, h('span', { html: ICON.pen, style: 'display:inline-grid;width:15px;height:15px;color:var(--green)' }), improveInput, improveBtn);
+  const improveRow = h('div', { class: 'improve' }, h('span', { html: ICON.pen, style: 'display:inline-grid;width:16px;height:16px;color:var(--text-3)' }), improveInput, improveBtn);
 
   const move = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; touch(); renderPresets(); };
 
@@ -996,6 +998,7 @@ window.cue.on('auth:changed', async () => {
   authState = await rawCall('auth:state');
   // Someone else signed in, or nobody is: drop the Ask chats (they can quote the last person's calls).
   if ((authState.user?.id || null) !== was && typeof askReset === 'function') askReset();
+  if ((authState.user?.id || null) !== was && typeof learnReset === 'function') learnReset();
   viewAsCheckAccount(); loadTeamEmails(); renderAccount(); renderNav(); renderTeamLive(); renderFolders(); presetsChanged(); renderView(); });
 window.cue.on('computers:changed', () => { if (route.view === 'settings' || route.view === 'admin') renderView(); });
 window.cue.on('monitor:event', (e) => onMonitorEvent(e));

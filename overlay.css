@@ -214,7 +214,7 @@ body.snap { background: #d9d6cf; }
 /* talk time */
 .talk { display: flex; align-items: center; gap: 8px; margin: 2px 12px 6px; font-size: 10.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .talk-bar { flex: 1; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.10); overflow: hidden; }
-.talk-bar i { display: block; height: 100%; border-radius: 99px; background: var(--mint); transition: width 0.6s cubic-bezier(.16,1,.3,1); }
+.talk-bar i { display: block; width: 100%; height: 100%; border-radius: 99px; background: var(--mint); transform-origin: left center; transition: transform 0.6s cubic-bezier(.16,1,.3,1); }
 .talk.warm .talk-bar i { background: var(--amber); }
 .talk.hot .talk-bar i { background: #f87171; }
 .talk.hot .talk-l { color: #f8a5a5; }

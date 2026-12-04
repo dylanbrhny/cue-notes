@@ -432,7 +432,7 @@ function askPage() {
 
   const note = h('p', { class: 'askp-note' }, 'Cue searches the notes and transcripts and answers with where it found it. Private calls stay private.');
   const recent = h('div', { class: 'askp-recent' });
-  const home = h('div', { class: 'askp-home' }, h('h1', { class: 'askp-hero' }, askOrb('lg'), 'Ask Cue'), note, recent);
+  const home = h('div', { class: 'askp-home' }, h('h1', { class: 'askp-hero' }, 'Ask Cue'), note, recent);
   const log = h('div', { class: 'askp-thread' });
   const body = h('div', { class: 'askp-body' }, log);
   const dock = h('div', { class: 'askp-dock' });
@@ -672,7 +672,7 @@ function askPage() {
 function renderAsk() {
   $view.replaceChildren(viewAs
     ? h('div', { class: 'askp' }, h('div', { class: 'askp-view' }, h('div', { class: 'askp-home' },
-        h('h1', { class: 'askp-hero' }, askOrb('lg'), 'Ask Cue'),
+        h('h1', { class: 'askp-hero' }, 'Ask Cue'),
         h('p', { class: 'askp-note' }, `Ask is off while you’re viewing Cue as ${viewAs.name}: it would answer from your calls, not theirs.`))))
     : askPage());
 }
