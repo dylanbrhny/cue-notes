@@ -294,11 +294,17 @@ async function renderView() {
   if (authState.restoring && v !== 'signin') { $view.replaceChildren(h('div', { class: 'placeholder' }, h('span', { class: 'spin' }), 'Opening Cue…')); return; }
   if (deviceBlocked() && v !== 'signin') return renderWaiting();
   // Moving between Home's tabs (Notes, Companies, People, Files) is a plain swap; other pages rise in.
-  if ($view.dataset.view !== v || $view.dataset.id !== String(route.id || '')) pageEnter = { scroll: true, still: SIBLING_TABS.includes(v) && SIBLING_TABS.includes($view.dataset.view) };
+  const moving = $view.dataset.view !== v || $view.dataset.id !== String(route.id || '');
+  if (moving) pageEnter = { scroll: true, still: SIBLING_TABS.includes(v) && SIBLING_TABS.includes($view.dataset.view) };
   $view.dataset.view = v;
   $view.dataset.id = String(route.id || '');
   if (v === 'live') { const fresh = pageTicket(); liveState = await call('call:state'); if (!fresh()) return; renderList(); return renderLive(true); }
-  if (v === 'call') return renderCall(route.id);
+  if (v === 'call') {
+    // A call can take a moment to load: if it isn't drawn within 0.4 s, say it's opening, so the
+    // click never looks like it did nothing. (A normal open draws in about 0.2 s, so it never flashes.)
+    if (moving) { const fresh = pageTicket(); setTimeout(() => { if (fresh() && !$view.querySelector('.call-page')) $view.replaceChildren(h('div', { class: 'placeholder' }, h('span', { class: 'spin' }), 'Opening the call…')); }, 400); }
+    return renderCall(route.id);
+  }
   if (v === 'monitor') return renderMonitor(route.id);
   if (v === 'watch') return renderWatch();
   if (v === 'archive') return renderArchive();
@@ -520,12 +526,28 @@ async function renderCall(id) {
   let menuPage = 'main';
   let templates = null;
   const menuWrap = h('span', { class: 'more-wrap' });
-  // Send to Salesforce (crm.js): only on the admin's Mac, which crm:state says.
+  // Send to Salesforce (crm.js): only on the admin's Mac, which crm:state says. There, teammates'
+  // pending requests show under the title; a teammate gets "Ask Dylan to send" instead (crmAsk).
   let crmOk = false;
   let crmSent = null;
+  let crmReqs = [];
+  let crmAsk = null;
   const crmChipBox = h('span', { class: 'meta-crm-wrap' });
-  const drawCrmChip = () => { const chip = crmChip(crmSent); crmChipBox.replaceChildren(...(chip ? [' · ', chip] : [])); };
-  const crm = crmPanel(c, { flush: () => np?.flush?.(), onSent: (r) => { crmSent = r; drawCrmChip(); drawMenu(); } });
+  const drawCrmChip = () => {
+    const chips = [crmChip(crmSent), crmOk && !viewAs ? crmRequestChip(crmReqs, () => crm.open()) : null].filter(Boolean);
+    crmChipBox.replaceChildren(...chips.flatMap((x) => [' · ', x]));
+  };
+  const crmRefresh = () => call('crm:state', id).then((s) => { if (!fresh() || !s) return; crmReqs = s.requests || []; drawCrmChip(); }, () => {});
+  const crm = crmPanel(c, { flush: () => np?.flush?.(), onSent: (r) => { crmSent = r; drawCrmChip(); drawMenu(); crmRefresh(); },
+    requests: () => crmReqs, onDismissed: () => { crmReqs = []; drawCrmChip(); crmRefresh(); } });
+  const askCrm = async () => {
+    np?.flush?.();
+    const r = await call('crm:ask', id).catch((e) => ({ ok: false, error: e.message }));
+    if (!r || r.ok === false) { alert((r && r.error) || 'Couldn’t ask. Try again in a minute.'); return; }
+    if (crmAsk) crmAsk = { ...crmAsk, latest: r.request || { status: 'pending', at: Date.now(), mine: true } };
+    drawMenu();
+    flashMenu(`Asked ${crmAsk?.admin || 'the admin'} to send it to Salesforce`);
+  };
   const pickTemplate = async () => {
     menuPage = 'templates';
     if (!templates) {
@@ -552,6 +574,8 @@ async function renderCall(id) {
         ? menuItem('Grade this call…', () => go({ view: 'grade', id })) : null,
       crmOk && !viewAs && !isClientUser() && (c.aiNotes || c.myNotes) && c.status !== 'live' && c.status !== 'writing'
         ? menuItem(crmSent ? 'Update in Salesforce…' : 'Send to Salesforce…', () => { menuOpenHere = false; drawMenu(); crm.open(); }) : null,
+      !crmOk && crmAsk && !viewAs && !isClientUser() && (c.aiNotes || c.myNotes) && c.status !== 'live' && c.status !== 'writing' && c.visibility !== 'private'
+        ? crmAskItem(crmAsk, () => { menuOpenHere = false; drawMenu(); askCrm(); }) : null,
       c.aiNotes || c.myNotes ? menuItem('Copy as Markdown', async () => { np?.flush?.(); const ok = await navigator.clipboard.writeText(noteMarkdown(c)).then(() => true, () => false); flashMenu(ok ? 'Notes copied as Markdown' : 'Copy failed'); }) : null,
       c.aiNotes || c.myNotes || (c.transcript || []).length ? menuItem('Download notes (.md)', () => { np?.flush?.(); downloadText(fileNameFor(c), `${noteMarkdown(c)}${(c.transcript || []).length ? `\n## Transcript\n\n${transcriptText(c, names)}\n` : ''}`); }) : null,
       authState.user && !isClientUser() ? menuItem('Attach files', attach) : null,
@@ -563,8 +587,10 @@ async function renderCall(id) {
   if (!WEB && !viewAs && authState.user && !isClientUser()) {
     call('crm:state', id).then((s) => {
       if (!fresh() || !s) return;
-      crmOk = !!s.available; crmSent = s.sent || null;
+      crmOk = !!s.available; crmSent = s.sent || null; crmReqs = crmOk ? s.requests || [] : []; crmAsk = crmOk ? null : s.ask || null;
       drawMenu(); drawCrmChip();
+      // Opened from Home's "To send to Salesforce": straight to the panel (nothing is sent until Send).
+      if (route.crm && route.view === 'call' && route.id === id) { route.crm = false; if (crmOk) crm.open(); }
     }, () => {});
   }
 

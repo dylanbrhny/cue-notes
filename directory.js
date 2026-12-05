@@ -299,11 +299,12 @@ function warmTabs() {
 async function renderNotesTab() {
   const client = isClientUser();
   const load = async () => {
-    const [all, , nudge, soon, liveNow] = await Promise.all([call('calls:list'), loadCompanyNames(),
-      client || WEB ? null : calendarNudge(), client ? null : comingUp(), client ? null : liveNowSection()]);
-    return { all, nudge, soon, liveNow };
+    const [all, , nudge, soon, liveNow, crmQueue] = await Promise.all([call('calls:list'), loadCompanyNames(),
+      client || WEB ? null : calendarNudge(), client ? null : comingUp(), client ? null : liveNowSection(),
+      client ? null : crmQueueSection().catch(() => null)]); // the admin's Mac: calls teammates asked to send to Salesforce (crm.js)
+    return { all, nudge, soon, liveNow, crmQueue };
   };
-  const sign = (d) => JSON.stringify(d.all) + [d.nudge, d.soon, d.liveNow].map((n) => n?.outerHTML || '').join('|');
+  const sign = (d) => JSON.stringify(d.all) + [d.nudge, d.soon, d.liveNow, d.crmQueue].map((n) => n?.outerHTML || '').join('|');
   await instantTab('home', load, (d) => {
     if (!d) d = { all: [] };
     const all = d.all || [];
@@ -332,7 +333,7 @@ async function renderNotesTab() {
       }, 250);
     };
     draw('');
-    $view.replaceChildren(client ? h('h1', { class: 'page' }, 'Your calls') : tabBar('home'), client ? null : demoCard(), d.liveNow || null, d.nudge || null, d.soon || null,
+    $view.replaceChildren(client ? h('h1', { class: 'page' }, 'Your calls') : tabBar('home'), client ? null : demoCard(), d.liveNow || null, d.crmQueue || null, d.nudge || null, d.soon || null,
       h('div', { class: 'row tab-tools' }, searchBox('Search titles, people, notes and transcripts', draw)),
       list);
   }, sign);
