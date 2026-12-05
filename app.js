@@ -520,6 +520,12 @@ async function renderCall(id) {
   let menuPage = 'main';
   let templates = null;
   const menuWrap = h('span', { class: 'more-wrap' });
+  // Send to Salesforce (crm.js): only on the admin's Mac, which crm:state says.
+  let crmOk = false;
+  let crmSent = null;
+  const crmChipBox = h('span', { class: 'meta-crm-wrap' });
+  const drawCrmChip = () => { const chip = crmChip(crmSent); crmChipBox.replaceChildren(...(chip ? [' · ', chip] : [])); };
+  const crm = crmPanel(c, { flush: () => np?.flush?.(), onSent: (r) => { crmSent = r; drawCrmChip(); drawMenu(); } });
   const pickTemplate = async () => {
     menuPage = 'templates';
     if (!templates) {
@@ -544,6 +550,8 @@ async function renderCall(id) {
       // A notes-only call graded against a coaching preset afterwards (src/renderer/grade.js).
       c.mode === 'notes' && c.status === 'done' && !WEB && !viewAs && !isClientUser() && (c.transcript || []).length && (c.mine !== false || viewer()?.role === 'admin')
         ? menuItem('Grade this call…', () => go({ view: 'grade', id })) : null,
+      crmOk && !viewAs && !isClientUser() && (c.aiNotes || c.myNotes) && c.status !== 'live' && c.status !== 'writing'
+        ? menuItem(crmSent ? 'Update in Salesforce…' : 'Send to Salesforce…', () => { menuOpenHere = false; drawMenu(); crm.open(); }) : null,
       c.aiNotes || c.myNotes ? menuItem('Copy as Markdown', async () => { np?.flush?.(); const ok = await navigator.clipboard.writeText(noteMarkdown(c)).then(() => true, () => false); flashMenu(ok ? 'Notes copied as Markdown' : 'Copy failed'); }) : null,
       c.aiNotes || c.myNotes || (c.transcript || []).length ? menuItem('Download notes (.md)', () => { np?.flush?.(); downloadText(fileNameFor(c), `${noteMarkdown(c)}${(c.transcript || []).length ? `\n## Transcript\n\n${transcriptText(c, names)}\n` : ''}`); }) : null,
       authState.user && !isClientUser() ? menuItem('Attach files', attach) : null,
@@ -552,6 +560,13 @@ async function renderCall(id) {
         ? menuItem('Delete call', () => trashCalls([id]), true)
         : menuItem('Delete call', async () => { if (!confirm('Delete this call and its notes? This cannot be undone.')) return; await call('calls:delete', id); go({ view: 'home' }); }, true)) : null);
   drawMenu();
+  if (!WEB && !viewAs && authState.user && !isClientUser()) {
+    call('crm:state', id).then((s) => {
+      if (!fresh() || !s) return;
+      crmOk = !!s.available; crmSent = s.sent || null;
+      drawMenu(); drawCrmChip();
+    }, () => {});
+  }
 
   // Who was on it, in one quiet line.
   // The people on the other side: click one to open their page (like Granola's attendee chips).
@@ -619,9 +634,10 @@ async function renderCall(id) {
       isClientUser() ? null : shareBtn,
       menuWrap),
     shareBox,
+    crm.box,
     h('input', { class: 'title-input', value: c.title || '', placeholder: 'Untitled call', readonly: viewAs ? true : null, oninput: (e) => saveTitle(e.target.value) }),
     h('div', { class: 'call-meta' },
-      h('span', {}, metaBits.join(' · '), otherPeople.length ? [' · ', ...otherPeople.slice(0, 3).flatMap((a, i) => [i ? ', ' : '', personBit(a)]), otherPeople.length > 3 ? ` +${otherPeople.length - 3}` : ''] : null),
+      h('span', {}, metaBits.join(' · '), otherPeople.length ? [' · ', ...otherPeople.slice(0, 3).flatMap((a, i) => [i ? ', ' : '', personBit(a)]), otherPeople.length > 3 ? ` +${otherPeople.length - 3}` : ''] : null, crmChipBox),
       talkLine ? h('span', { class: 'meta-talk', title: 'Share of talking time' }, talkLine) : null,
       coaching ? h('button', { class: 'beats-btn', 'aria-expanded': 'false', title: 'Show which checklist beats were covered on this call',
         onclick: (e) => { showBeats = !showBeats; e.currentTarget.classList.toggle('on', showBeats); e.currentTarget.setAttribute('aria-expanded', String(showBeats)); drawBeats(); } },
