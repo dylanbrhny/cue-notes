@@ -400,7 +400,7 @@ async function keysPanel(s, keyInput, save, out) {
       'Opus judges best. Sonnet is faster at half the price. Haiku is fastest and far cheaper; try it if cues feel slow.'),
     testRow,
     WEB ? null : dialerKey(keyInput),
-    WEB ? null : deckMaker(s, keyInput, saveSetting));
+    WEB ? null : deckMaker(s, keyInput, save));
 }
 
 // The dialer's key, kept on this computer only (the one that writes the pre-call briefs).

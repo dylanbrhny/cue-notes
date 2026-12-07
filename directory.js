@@ -206,63 +206,46 @@ async function liveNowSection() {
 }
 
 // The brief for a prospect meeting (written from Salesforce, the booking form, their website
-// and past calls), opened under its row in Coming up. Estimates say so.
+// and past calls), opened under its row in Coming up. A short note in reading order: the
+// company, the people, the numbers, what has happened so far, the plan for the call, then the
+// deck made for them. Each part is a paragraph that runs the width of the row, its name in
+// the column the meeting's time sits in. The parts come ready from src/shared/briefs.js.
 const openBriefs = new Set(); // meetings whose brief is open, kept while Home redraws
-const BASIS_TIP = { salesforce: 'From Salesforce', booking: 'From the booking form', website: 'From their website', research: 'From a research note', call: 'From a past call', setter: 'From our caller’s phone call with them', estimate: 'Cue’s estimate, not a fact' };
-function briefPanel(b, { enter = false } = {}) {
-  const x = b.brief || {};
-  const shortDay = (on) => (on ? new Date(`${on}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
-  // A titled part of the brief; nothing is drawn for a part with nothing in it.
-  const sec = (k, body, cls = '') => (body ? h('div', { class: `cb-sec ${cls}` }, h('div', { class: 'cb-k' }, k), h('div', { class: 'cb-v' }, body)) : null);
-  const lines = (xs, cls = 'cb-list') => ((xs || []).length ? h('ul', { class: cls }, xs.map((l) => h('li', {}, l))) : null);
-  // "Booked by Daniel on Cal.com, Dec 4": the same words the card before a call uses.
-  const how = [x.booked?.by ? `by ${x.booked.by}` : '', x.booked?.via ? (x.booked.via === 'Cal.com' ? 'on Cal.com' : `by ${x.booked.via.toLowerCase()}`) : ''].filter(Boolean).join(' ');
-  const booked = [how, shortDay(x.booked?.on)].filter(Boolean).join(how ? ', ' : '');
-  const buyer = [x.buyer?.name, x.buyer?.title].filter(Boolean).join(', ');
-  const links = (x.links || []).length ? h('div', { class: 'cb-links' }, x.links.map((l) => h('a', { class: 'chip-btn', href: l.url, target: '_blank', rel: 'noopener noreferrer', title: l.url }, l.k))) : null;
+const BRIEF_CLOSE_MS = 280;   // a little longer than the close in app.css (.cu-brief)
+const LINKEDIN = /^https:\/\/([a-z0-9-]+\.)?linkedin\.com\//i;
+const LINKEDIN_MARK = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>';
+function briefPanel(b, { when = '' } = {}) {
+  const p = b.parts || { parts: [], links: [] };
+  // A link to LinkedIn says so: LinkedIn's mark in front, and a quiet blue (.cb-li in app.css).
+  const link = (label, url, cls = '') => {
+    const li = LINKEDIN.test(url);
+    return h('a', { class: `cb-link ${li ? 'cb-li ' : ''}${cls}`.trim(), href: url, target: '_blank', rel: 'noopener noreferrer', title: url },
+      li ? h('span', { class: 'cb-mark', 'aria-hidden': 'true', html: LINKEDIN_MARK }) : null, label);
+  };
+  // One sentence: its label in the quiet color, the words, a quiet aside, the full stop. A
+  // person's sentence ends with their LinkedIn link (a search when no profile is on file).
+  const say = (x) => (x.who
+    ? [x.who.line, x.who.url ? [' ', link(/\/search\//.test(x.who.url) ? 'Find on LinkedIn' : 'LinkedIn', x.who.url)] : []]
+    : [x.k ? h('span', { class: 'cb-k' }, `${x.k} `) : null, x.v, x.tail ? h('span', { class: 'cb-note' }, x.tail) : null, x.end]);
+  const para = (xs) => h('p', { class: 'cb-p' }, xs.map((x, i) => [i ? ' ' : null, say(x)]).flat(3));
+  const part = (x) => h('section', { class: 'cb-part', 'data-part': x.id }, h('h3', { class: 'cb-title' }, x.title), h('div', { class: 'cb-text' }, x.paras.map(para)));
 
-  // Who they are: the company, the person on the call, how the meeting came about.
-  const head = h('div', { class: 'cb-head' },
-    h('div', { class: 'cb-id' },
-      h('div', { class: 'cb-co' }, x.company || b.title || 'Prospect'),
-      buyer ? h('div', { class: 'cb-who' }, buyer) : null,
-      booked ? h('div', { class: 'cb-meta' }, `Booked ${booked}`) : null),
-    links);
-
-  const facts = (x.facts || []).length ? h('div', { class: 'cb-facts' }, x.facts.map((f) => h('div', { class: `cb-fact ${f.basis === 'estimate' ? 'est' : ''}`, title: BASIS_TIP[f.basis] || '' },
-    h('span', { class: 'cb-k' }, f.k), h('span', { class: 'cb-v' }, f.v, f.basis === 'estimate' ? h('span', { class: 'cb-est' }, ' est.') : null)))) : null;
-
-  // Our caller's phone call with them (from the dialer): their own words first, checked against
-  // the transcript before they were saved, then what was said, who called and how it ended.
-  const sc = x.call || {};
-  const callMeta = [sc.by ? `${sc.by} called` : '', shortDay(sc.on), sc.minutes ? `${sc.minutes} min` : '', sc.outcome].filter(Boolean).join(' · ');
-  const said = (sc.quotes || []).length ? h('div', { class: 'cb-said' }, sc.quotes.map((q) => h('blockquote', { class: 'cb-q', title: 'Their own words on the call' }, `“${q}”`))) : null;
-  const heard = lines(sc.lines);
-  const onCall = said || heard ? h('div', { class: 'cb-call' },
-    h('div', { class: 'cb-call-top' }, h('span', { class: 'cb-k' }, 'On the call'), callMeta ? h('span', { class: 'cb-meta' }, callMeta) : null),
-    h('div', { class: 'cb-call-body' }, said, heard)) : null;
-
-  const know = [
-    sec('Wants', x.goal),
-    sec('Pain', x.pain?.text ? [x.pain.text, x.pain.source ? h('span', { class: 'cb-src' }, ` (${x.pain.source})`) : null] : null),
-    sec('Decides', x.decider?.v ? h('span', { title: BASIS_TIP[x.decider.basis] || '' }, x.decider.v) : null),
-    sec('Timeline', x.timeline),
-    sec('Before', lines(x.history)),
-  ].filter(Boolean);
-  const plan = [
-    sec('Open with', x.opener, 'cb-open'),
-    sec('Ask', (x.ask || []).length ? h('ol', { class: 'cb-ask' }, x.ask.map((l) => h('li', {}, l))) : null),
-    sec('The math', x.math),
-    sec('Watch out', lines(x.watch, 'cb-list cb-watch')),
-  ].filter(Boolean);
-  const body = know.length || plan.length ? h('div', { class: 'cb-body' },
-    know.length ? h('div', { class: 'cb-col' }, h('div', { class: 'cb-col-k' }, 'What we know'), know) : null,
-    plan.length ? h('div', { class: 'cb-col cb-plan' }, h('div', { class: 'cb-col-k' }, 'For the call'), plan) : null) : null;
-
-  const from = ['Salesforce', 'the booking form', 'their website', onCall ? 'our caller’s phone call' : '', 'past calls'].filter(Boolean);
-  const sources = `From ${from.slice(0, -1).join(', ')} and ${from[from.length - 1]}`;
-  return h('div', { class: `cu-brief ${enter ? 'cb-enter' : ''}` }, head, facts, onCall, body,
-    h('div', { class: 'cb-foot' }, x.website ? h('span', {}, x.website) : null, h('span', {}, sources), (x.facts || []).some((f) => f.basis === 'estimate') ? h('span', {}, '“est.” is Cue’s estimate, not a fact') : null));
+  const copy = h('button', { class: 'link-btn cb-copy', title: 'Copy this brief as text, to paste into a message', onclick: async () => {
+    const [first, ...rest] = String(b.text || '').split('\n');
+    copy.textContent = (await copyText([when ? `${first}, ${when}` : first, ...rest].join('\n'))) ? 'Copied' : 'Copy failed';
+    setTimeout(() => { copy.textContent = 'Copy to send'; }, 1500);
+  } }, 'Copy to send');
+  const caption = [p.buyer, p.booked].filter(Boolean).join(' · ');
+  const from = ['Salesforce', 'the booking form', 'their website', p.hasCall ? 'our caller’s phone call' : '', 'past calls'].filter(Boolean);
+  const sources = `From ${from.slice(0, -1).join(', ')} and ${from[from.length - 1]}.${p.estimates ? ' “est.” is Cue’s estimate, not a fact.' : ''}`;
+  return h('div', { class: 'cu-brief' }, h('div', { class: 'cb-clip' }, h('div', { class: 'cb-note-body' },
+    h('div', { class: 'cb-top' }, h('span', { class: 'cb-meta' }, caption), b.text ? copy : null),
+    p.parts.map(part),
+    h('div', { class: 'cb-end' },
+      p.deck ? h('p', { class: 'cb-deck' }, 'I made a deck for them. Look it over before the call. ', link('Open the deck', p.deck, 'cb-go')) : null,
+      h('div', { class: 'cb-foot' },
+        (p.links || []).length ? h('span', { class: 'cb-links' }, p.links.map((l) => link(l.k, l.url))) : null,
+        h('span', { class: 'cb-meta cb-src' }, sources))))));
 }
 
 // Today's and tomorrow's meetings, with the template Cue would use, then the team's other
@@ -278,6 +261,7 @@ async function comingUp() {
   if (next && !briefOpenedOnce) { briefOpenedOnce = true; openBriefs.add(keyOf(next)); }
   const now = Date.now();
   const people = (e) => (e.attendees || []).filter((a) => !isOurs(a.email)).map((a) => a.name || (a.email || '').split('@')[0]).filter(Boolean);
+  const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const draws = [];
   const root = h('div', { class: 'coming-up' },
     h('div', { class: 'day-label' }, 'Coming up'),
@@ -285,18 +269,50 @@ async function comingUp() {
       const live = !e.team && e.start - 5 * 60_000 <= now && now <= e.end;
       const who = people(e);
       const key = keyOf(e);
+      const when = `${new Date(e.start).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${timeOf(e.start)}`;
       const wrap = h('div', { class: 'cu-item' });
-      const draw = (enter = false) => wrap.replaceChildren(
-        h('div', { class: `cu-row ${live ? 'now' : ''}` },
-          h('span', { class: 'cu-time' }, live ? 'Now' : `${dayLabel(e.start) === 'Today' ? '' : `${dayLabel(e.start)} `}${timeOf(e.start)}`),
-          h('span', { class: 'grow' }, h('b', {}, e.title || 'Meeting'), e.brief?.lines?.[0] ? h('span', { class: 'cu-sum' }, e.brief.lines[0]) : who.length ? h('span', {}, who.slice(0, 3).join(', ') + (who.length > 3 ? ` +${who.length - 3}` : '')) : null),
-          e.brief ? h('button', { class: `chip-btn cu-bb ${openBriefs.has(key) ? 'on' : ''}`, 'aria-expanded': String(openBriefs.has(key)), title: 'Who they are, who booked it, what they want', onclick: () => { if (openBriefs.has(key)) openBriefs.delete(key); else openBriefs.add(key); draw(openBriefs.has(key)); } }, 'Brief') : null,
-          e.presetName ? h('span', { class: 'cu-tpl', title: 'Template Cue will use' }, e.presetName.replace(/^Notes:\s*/, '')) : null,
-          e.team ? h('span', { class: 'cu-tpl cu-team', title: 'A teammate’s meeting: it isn’t on your calendar' }, 'Team') : null,
-          WEB || e.team ? null : h('button', { class: `btn cu-go ${live ? 'primary' : ''}`, onclick: async () => { await call('call:start', { presetId: e.presetId, calendarEvent: e }); go({ view: 'live' }); } }, 'Start')),
-        e.brief && openBriefs.has(key) ? briefPanel(e.brief, { enter: enter === true }) : null);
+      let panel = null; let closing = 0;
+      // The brief opens and closes in place: its height and its text ease together, and a
+      // second click while it is still closing just opens it again.
+      const show = (open, moving) => {
+        clearTimeout(closing);
+        if (open) {
+          if (!panel || !panel.isConnected) {
+            panel = briefPanel(e.brief, { when });
+            wrap.append(panel);
+            if (moving) void panel.offsetHeight; // so the height eases from closed
+          }
+          panel.inert = false;
+          panel.classList.add('open');
+        } else if (panel) {
+          const old = panel;
+          old.inert = true;
+          old.classList.remove('open');
+          const drop = () => { if (!old.classList.contains('open')) { old.remove(); if (panel === old) panel = null; } };
+          if (moving) closing = setTimeout(drop, BRIEF_CLOSE_MS); else drop();
+        }
+      };
+      const toggle = (ev) => {
+        const open = !openBriefs.has(key);
+        if (open) openBriefs.add(key); else openBriefs.delete(key);
+        ev.currentTarget.classList.toggle('on', open);
+        ev.currentTarget.setAttribute('aria-expanded', String(open));
+        show(open, !still());
+      };
+      const draw = () => {
+        clearTimeout(closing); panel = null;
+        wrap.replaceChildren(
+          h('div', { class: `cu-row ${live ? 'now' : ''}` },
+            h('span', { class: 'cu-time' }, live ? 'Now' : `${dayLabel(e.start) === 'Today' ? '' : `${dayLabel(e.start)} `}${timeOf(e.start)}`),
+            h('span', { class: 'grow' }, h('b', {}, e.title || 'Meeting'), e.brief?.lines?.[0] ? h('span', { class: 'cu-sum' }, e.brief.lines[0]) : who.length ? h('span', {}, who.slice(0, 3).join(', ') + (who.length > 3 ? ` +${who.length - 3}` : '')) : null),
+            e.brief ? h('button', { class: `chip-btn cu-bb ${openBriefs.has(key) ? 'on' : ''}`, 'aria-expanded': String(openBriefs.has(key)), title: 'Where they’re at, who’s involved, the numbers and the plan for the call', onclick: toggle }, 'Brief') : null,
+            e.presetName ? h('span', { class: 'cu-tpl', title: 'Template Cue will use' }, e.presetName.replace(/^Notes:\s*/, '')) : null,
+            e.team ? h('span', { class: 'cu-tpl cu-team', title: 'A teammate’s meeting: it isn’t on your calendar' }, 'Team') : null,
+            WEB || e.team ? null : h('button', { class: `btn cu-go ${live ? 'primary' : ''}`, onclick: async () => { await call('call:start', { presetId: e.presetId, calendarEvent: e }); go({ view: 'live' }); } }, 'Start')));
+        if (e.brief && openBriefs.has(key)) show(true, false);
+      };
       draw();
-      draws.push(() => draw());
+      draws.push(draw);
       return wrap;
     }));
   // Home keeps this list to show at once next time: before it is shown again, each row is
