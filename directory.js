@@ -263,14 +263,17 @@ async function comingUp() {
   const people = (e) => (e.attendees || []).filter((a) => !isOurs(a.email)).map((a) => a.name || (a.email || '').split('@')[0]).filter(Boolean);
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const draws = [];
-  const root = h('div', { class: 'coming-up' },
+  const root = h('div', { class: `coming-up ${list.every((e) => e.team) ? 'all-team' : ''}` },
     h('div', { class: 'day-label' }, 'Coming up'),
-    list.map((e) => {
+    list.map((e, i) => {
       const live = !e.team && e.start - 5 * 60_000 <= now && now <= e.end;
+      // Meetings on one day sit together: a new day starts after a gap, and the day is said
+      // once, on its first meeting.
+      const sameDay = i > 0 && new Date(list[i - 1].start).toDateString() === new Date(e.start).toDateString();
       const who = people(e);
       const key = keyOf(e);
       const when = `${new Date(e.start).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${timeOf(e.start)}`;
-      const wrap = h('div', { class: 'cu-item' });
+      const wrap = h('div', { class: `cu-item ${i > 0 && !sameDay ? 'cu-newday' : ''}` });
       let panel = null; let closing = 0;
       // The brief opens and closes in place: its height and its text ease together, and a
       // second click while it is still closing just opens it again.
@@ -301,11 +304,23 @@ async function comingUp() {
       };
       const draw = () => {
         clearTimeout(closing); panel = null;
+        // A prospect meeting is named for the company: the booking tool's own title ("Intro
+        // Call with Synapse Mfg between …") is the same on every row, so it moves to the
+        // row's tooltip. Under it: who we are meeting, then the company's size.
+        const co = e.brief?.company || '';
+        const l0 = e.brief?.lines?.[0] || '';
+        // When every size on the line is Cue's estimate, it says so once, at the end.
+        const sizes = (co && l0.startsWith(co) ? l0.slice(co.length).replace(/^\s*·\s*/, '') : l0).split(' · ').filter(Boolean);
+        const size = sizes.length > 1 && sizes.every((x) => / \(est\.\)$/.test(x)) ? `${sizes.map((x) => x.replace(/ \(est\.\)$/, '')).join(' · ')} (est.)` : sizes.join(' · ');
+        const name = co || e.title || 'Meeting';
+        const sub = e.brief ? [e.brief.parts?.buyer, size].filter(Boolean).join(' · ') : who.length ? who.slice(0, 3).join(', ') + (who.length > 3 ? ` +${who.length - 3}` : '') : '';
         wrap.replaceChildren(
-          h('div', { class: `cu-row ${live ? 'now' : ''}` },
-            h('span', { class: 'cu-time' }, live ? 'Now' : `${dayLabel(e.start) === 'Today' ? '' : `${dayLabel(e.start)} `}${timeOf(e.start)}`),
-            h('span', { class: 'grow' }, h('b', {}, e.title || 'Meeting'), e.brief?.lines?.[0] ? h('span', { class: 'cu-sum' }, e.brief.lines[0]) : who.length ? h('span', {}, who.slice(0, 3).join(', ') + (who.length > 3 ? ` +${who.length - 3}` : '')) : null),
-            e.brief ? h('button', { class: `chip-btn cu-bb ${openBriefs.has(key) ? 'on' : ''}`, 'aria-expanded': String(openBriefs.has(key)), title: 'Where they’re at, who’s involved, the numbers and the plan for the call', onclick: toggle }, 'Brief') : null,
+          h('div', { class: `cu-row ${live ? 'now' : ''} ${e.brief ? 'has-brief' : ''}`, title: co ? e.title : null,
+            // The whole row opens the brief; its buttons and links keep their own clicks.
+            onclick: e.brief ? (ev) => { if (!ev.target.closest('button, a')) wrap.querySelector('.cu-bb')?.click(); } : null },
+            h('span', { class: 'cu-time' }, live ? 'Now' : `${sameDay || dayLabel(e.start) === 'Today' ? '' : `${dayLabel(e.start)} `}${timeOf(e.start)}`),
+            h('span', { class: 'grow' }, h('b', {}, name), sub ? h('span', { class: e.brief ? 'cu-sum' : '' }, sub) : null),
+            e.brief ? h('button', { class: `cu-bb ${openBriefs.has(key) ? 'on' : ''}`, 'aria-expanded': String(openBriefs.has(key)), 'aria-label': 'Brief', title: 'Where they’re at, who’s involved, the numbers and the plan for the call', html: ICON.chev, onclick: toggle }) : null,
             e.presetName ? h('span', { class: 'cu-tpl', title: 'Template Cue will use' }, e.presetName.replace(/^Notes:\s*/, '')) : null,
             e.team ? h('span', { class: 'cu-tpl cu-team', title: 'A teammate’s meeting: it isn’t on your calendar' }, 'Team') : null,
             WEB || e.team ? null : h('button', { class: `btn cu-go ${live ? 'primary' : ''}`, onclick: async () => { await call('call:start', { presetId: e.presetId, calendarEvent: e }); go({ view: 'live' }); } }, 'Start')));

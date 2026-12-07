@@ -186,10 +186,15 @@ function renderNav() {
   }, h('span', { html: ICON.live, style: 'display:inline-grid' }), 'Live', n ? h('span', { class: 'live-count' }, n) : null) : null;
   // Like the Master Inbox: where you work at the top, setup at the bottom of the sidebar.
   const $foot = document.getElementById('foot-nav');
-  if (isClientUser()) { $nav.replaceChildren(item('home', 'Home', 'home')); $foot.replaceChildren(item('settings', 'Settings', 'settings')); return; }
+  // Setup sits in one row of icons at the foot of the sidebar: each says its name on hover.
+  const tool = (view, label, icon) => h('button', {
+    class: `nav-item nav-tool ${route.view === view ? 'on' : ''}`, title: label, 'aria-label': label,
+    onclick: () => go({ view }),
+  }, h('span', { html: ICON[icon], style: 'display:inline-grid' }));
+  if (isClientUser()) { $nav.replaceChildren(item('home', 'Home', 'home')); $foot.replaceChildren(tool('settings', 'Settings', 'settings')); return; }
   $nav.replaceChildren(item('home', 'Home', 'home'), live, authState.user ? item('ask', 'Ask Cue', 'chat') : null, item('learn', 'Learn', 'learn'), authState.user ? item('wins', 'What wins', 'trophy') : null);
-  $foot.replaceChildren(item('presets', 'Presets', 'presets'), item('settings', 'Settings', 'settings'),
-    viewer()?.role === 'admin' ? item('admin', 'Admin', 'shield') : null);
+  $foot.replaceChildren(tool('presets', 'Presets', 'presets'), tool('settings', 'Settings', 'settings'),
+    viewer()?.role === 'admin' ? tool('admin', 'Admin', 'shield') : null);
 }
 
 async function renderList() {

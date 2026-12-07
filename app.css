@@ -1554,3 +1554,49 @@ nav { gap: 0; }
   .gen-defs { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .gen-defs dd { margin-bottom: 4px; }
 }
+
+
+/* ---- Home, quieter: one heading, one weight, no outlines on rows --------------------------- */
+/* The tabs are plain words; the chosen one is the bright one. No pill, no icon, no rule. */
+.tabs { gap: 20px; padding-bottom: 0; border-bottom: 0; margin-bottom: 30px; }
+.tab, .tabs .tab { border: 0; background: none; padding: 2px 0; border-radius: 4px; font-size: 13.5px; font-weight: 400; color: var(--text-3); }
+.tab:hover { background: none; color: var(--text-2); }
+.tab.on { background: none; box-shadow: none; font-weight: 500; color: var(--text); }
+.tab .tab-ico { display: none; }
+
+/* "Coming up" is the page's heading, in the title face. */
+.coming-up > .day-label { font-family: var(--font-head); font-size: 24px; line-height: 30px; font-weight: var(--head-weight); letter-spacing: -0.01em; color: var(--text); margin: 0 0 10px 10px; }
+
+/* A meeting's row: the company in medium weight, one quiet line under it, a small arrow. */
+.coming-up .cu-row { padding: 9px 10px; }
+.coming-up .cu-row.has-brief { cursor: pointer; }
+.cu-row .grow b { font-size: 14px; font-weight: 500; }
+.cu-row .grow span, .cu-row .cu-sum { font-size: 12.5px; color: var(--text-3); }
+.cu-bb { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-4); }
+.cu-bb svg { width: 12px; height: 12px; transition: transform 200ms var(--ease); }
+.cu-bb.on svg { transform: rotate(90deg); }
+.cu-row:hover .cu-bb, .cu-bb.on, .cu-bb:focus-visible { color: var(--text-2); }
+.coming-up.all-team .cu-team { display: none; } /* on every row it says nothing */
+
+/* The brief reads in one color: a label is the same ink, a little heavier. LinkedIn keeps
+   its quiet blue and its mark, and the deck link its color. */
+.cb-note-body { color: color-mix(in srgb, var(--text) 62%, var(--text-2)); }
+.cb-k { color: inherit; font-weight: 500; }
+
+/* The sidebar is the page's own grey (in the dark it was tinted with the accent, a second
+   hue next to the page), and its counts are faint. */
+:root[data-theme="dark"][data-accent] { --bg-sunk: #1f1f1d; }
+#side .folder-row .n { color: var(--text-4); }
+#folders::-webkit-scrollbar { width: 6px; }
+#folders::-webkit-scrollbar-thumb { background: transparent; border-radius: 3px; }
+#side:hover #folders::-webkit-scrollbar-thumb { background: var(--line-2); }
+#folders::-webkit-scrollbar-track { background: transparent; }
+
+/* Home, quieter (second pass): days apart, setup as a row of icons. */
+.coming-up .cu-item.cu-newday { margin-top: 16px; }
+.folder-list > .day-label { margin-top: 32px; }
+.folder-list > .day-label:first-child { margin-top: 4px; }
+#foot-nav { flex-direction: row; gap: 2px; border-top: 0; padding: 8px 8px 6px; margin-bottom: 0; }
+#foot-nav .nav-tool { width: 32px; padding: 0; justify-content: center; flex: none; }
+#foot-nav + .account { border-top: 1px solid var(--line); padding-top: 6px; }
+
