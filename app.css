@@ -1601,12 +1601,19 @@ nav { gap: 0; }
 #foot-nav + .account { border-top: 1px solid var(--line); padding-top: 6px; }
 
 /* Presets: the "what to change" box takes a long ask and pictures */
-.improve { display: block; padding: 10px 10px 8px 14px; }
-.improve textarea { display: block; width: 100%; min-height: 0; max-height: 320px; padding: 3px 0; border: 0; outline: 0; background: none; box-shadow: none; resize: none; overflow-y: auto; font: inherit; font-size: 13.5px; line-height: 1.5; color: var(--text); }
+/* The whole box is the text field: a click anywhere in it starts typing, it opens with three
+   lines of room, and it takes the same outline as every other field while it is being typed in. */
+.improve { display: block; padding: 10px 10px 8px 14px; background: transparent; cursor: text; transition: box-shadow 0.15s; }
+.improve:hover { box-shadow: 0 0 0 1px var(--text-3); }
+.improve:has(textarea:focus) { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 15%, transparent); }
+.improve textarea { display: block; width: 100%; min-height: 67px; max-height: 320px; padding: 3px 0; border: 0; outline: 0; background: none; box-shadow: none; resize: none; overflow-y: auto; font: inherit; font-size: 13.5px; line-height: 1.5; color: var(--text); }
+.improve textarea:focus { background-color: transparent !important; box-shadow: none !important; }
 .improve textarea::placeholder { color: var(--text-3); }
+.improve button { cursor: pointer; }
+.improve button:disabled { cursor: default; }
 .improve-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .improve-foot .grow { flex: 1; }
-.improve.pic-drop, textarea.pic-drop { box-shadow: 0 0 0 2px var(--accent-line); }
+.improve.pic-drop, .improve.pic-drop:has(textarea:focus), textarea.pic-drop { box-shadow: 0 0 0 2px var(--accent-line); }
 .pic-row { display: flex; align-items: center; gap: 8px; margin: -6px 0 10px; }
 .pic-add { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-left: -6px; padding: 0 8px 0 6px; border: 0; border-radius: 8px; background: none; color: var(--text-3); font: inherit; font-size: 12.5px; cursor: pointer; }
 .pic-add:hover { color: var(--text-2); background: var(--bg-hover); }

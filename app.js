@@ -1022,7 +1022,7 @@ async function renderPresetsInner() {
 
   // Improve the open preset with AI: the proposed changes are shown; Accept writes them.
   // The box takes as much as is pasted into it (notes, a message from someone, a long brief) and pictures.
-  const improveInput = growBox(h('textarea', { rows: 1, value: improveText, oninput: (e) => { improveText = e.target.value; }, placeholder: 'What should change? A line is fine, so is a long brief or a pasted message. Pictures too.' }));
+  const improveInput = growBox(h('textarea', { rows: 1, value: improveText, oninput: (e) => { improveText = e.target.value; }, placeholder: 'Type or paste what should change. A line is fine, so is a long brief or a pasted message. Pictures too.' }));
   const ip = pictureStrip(improvePics);
   const improveErr = h('div', { class: 'form-error' });
   const improveBtn = h('button', { class: 'btn', onclick: async () => {
@@ -1035,7 +1035,8 @@ async function renderPresetsInner() {
     presetDraft = { mode: 'improve', kind: p.kind === 'notes' ? 'notes' : 'coach', baseId: p.id, preset: r.preset };
     renderPresets();
   } }, 'Improve with AI');
-  const improveRow = ip.watch(h('div', { class: 'improve' }, improveInput, ip.strip,
+  // The whole box is the text field: a click anywhere in it that is not a button or a picture starts typing.
+  const improveRow = ip.watch(h('div', { class: 'improve', onmousedown: (e) => { if (e.target.closest('button, input, textarea, .pic')) return; e.preventDefault(); improveInput.focus(); } }, improveInput, ip.strip,
     h('div', { class: 'improve-foot' }, ip.button, ip.note, ip.pick, h('span', { class: 'grow' }), improveBtn)));
   // Accept: keep the preset's name, description and settings; change only the beats and objections the diff lists and the person left ticked.
   const acceptImprove = async () => {
