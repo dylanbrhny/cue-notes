@@ -302,13 +302,55 @@ async function teamSettingsPanels(s) {
 // Admin (only Dylan): everything that changes Cue for the whole team
 // ---------------------------------------------------------------------------
 
+// The page opens at once. Each part loads on its own and takes its place when it is ready,
+// so one slow read holds back only its own box. (They used to load one after another with
+// nothing drawn until the last: a 40-second count in one part left the page looking dead.)
+const ADMIN_PARTS = [
+  ['viewas', 'See Cue as someone else', () => viewAsPanel()],
+  ['simulator', 'Simulator', () => simulatorPanel()],
+  ['devices', 'Devices', () => devicesPanel()],
+  ['clients', 'Clients', () => clientsPanel()],
+  ['context', 'Names from your records', () => contextPanel()],
+  ['team', 'Team', () => adminPanel()],
+  ['workspace', 'Who we are and how we sell', () => workspacePanel()],
+  ['coaching', 'Coaching', () => coachingPanel()],
+  ['teamcal', 'Team calendars', () => teamCalendarPanel()],
+  ['share', 'Share links', () => shareDomainPanel()],
+  ['keys', 'Keys', () => adminKeysPanel()],
+];
+
 async function renderAdmin() {
   const fresh = pageTicket();
   if (authState.user?.role !== 'admin') return go({ view: 'settings' });
-  const panels = [];
-  panels.push(await viewAsPanel(), await simulatorPanel(), await devicesPanel(), await clientsPanel(), await contextPanel(), await adminPanel());
+  const place = (key) => [...$view.children].find((el) => el.dataset.admin === key);
+  const tagged = (key, el) => { const out = el || h('div', { hidden: true }); out.dataset.admin = key; return out; };
+  // Already on screen (a button or a sync asked for a redraw): the page stays as it is and
+  // each part is swapped for its new self. A box being typed in is left alone.
+  const open = !!place(ADMIN_PARTS[0][0]);
+  const ready = new Map();
+  const loads = ADMIN_PARTS.map(async ([key, title, build]) => {
+    const el = tagged(key, await build().catch((e) => h('div', { class: 'panel' }, h('h3', {}, title),
+      h('div', { class: 'hint' }, `This part did not load: ${String(e && e.message || e).slice(0, 140)}. Open Admin again to retry.`))));
+    if (!fresh()) return;
+    const old = place(key);
+    if (!old) { ready.set(key, el); return; }
+    const typing = document.activeElement;
+    if (open && typing && old.contains(typing) && /^(INPUT|TEXTAREA)$/.test(typing.tagName)) return;
+    old.replaceWith(el);
+  });
+  if (open) return;
+  // A new visit: a short wait so the page comes up whole when it can. After that it shows
+  // what is ready, with a quiet line where a part is still on its way.
+  await Promise.race([Promise.all(loads), new Promise((done) => setTimeout(done, 300))]);
+  if (!fresh()) return;
+  $view.replaceChildren(
+    h('h1', { class: 'page' }, 'Admin'),
+    h('p', { class: 'sub' }, 'Only you see this page. Changes here apply to everyone on the team; Grant and Christian can read team settings but can’t change them.'),
+    ...ADMIN_PARTS.map(([key, title]) => ready.get(key) || tagged(key, h('div', { class: 'panel' }, h('h3', {}, title), h('div', { class: 'hint' }, 'Loading…')))));
+}
 
-  // Who we are + how we sell
+// Who we are + how we sell
+async function workspacePanel() {
   const ws = await call('workspace:get');
   const profile = h('textarea', { rows: 5, value: ws.companyProfile, placeholder: 'Who we are, what we sell, who buys it, our pricing. Claude reads this on every call.' });
   const knowledge = h('textarea', { rows: 8, value: ws.knowledge, placeholder: 'Leave empty to use the built-in Synapse closing playbook (sell the dream outcome, meeting math, in-house hire comparison).' });
@@ -316,23 +358,20 @@ async function renderAdmin() {
   const save = debounce(async () => { await call('workspace:save', { companyProfile: profile.value, knowledge: knowledge.value }); saved.textContent = ws.shared ? 'Saved for the team' : 'Saved'; setTimeout(() => { saved.textContent = ''; }, 1600); }, 600);
   profile.addEventListener('input', save);
   knowledge.addEventListener('input', save);
-  panels.push(h('div', { class: 'panel' }, h('div', { class: 'row', style: 'margin-bottom:12px' }, h('h3', { style: 'margin:0;flex:1' }, 'Who we are and how we sell'), saved),
+  return h('div', { class: 'panel' }, h('div', { class: 'row', style: 'margin-bottom:12px' }, h('h3', { style: 'margin:0;flex:1' }, 'Who we are and how we sell'), saved),
     field('Company profile', profile, ws.shared ? 'Shared with the team.' : 'Saved on this computer until you sign in.'),
     field('Sales playbook', knowledge, ws.knowledge ? 'Shared with the team. Cue coaches and grades calls against it.' : 'No playbook yet. Paste how your team sells (offer, prices, objections) and Cue will coach against it.'),
-    !ws.knowledge && ws.bundledKnowledge ? h('div', { class: 'row', style: 'margin:-4px 0 12px' }, h('button', { class: 'link-btn', onclick: () => { knowledge.value = ws.bundledKnowledge; save(); } }, 'Copy the built-in playbook here to edit it')) : null));
+    !ws.knowledge && ws.bundledKnowledge ? h('div', { class: 'row', style: 'margin:-4px 0 12px' }, h('button', { class: 'link-btn', onclick: () => { knowledge.value = ws.bundledKnowledge; save(); } }, 'Copy the built-in playbook here to edit it')) : null);
+}
 
-  panels.push(await coachingPanel(), await teamCalendarPanel(), await shareDomainPanel());
+// The team's keys, and this computer's own (the dialer and the deck maker).
+async function adminKeysPanel() {
   const s = await call('settings:get');
   const saveSetting = (patch) => call('settings:save', patch);
   const keyInput = (k, placeholder) => h('input', { type: 'password', value: s[k], placeholder, autocomplete: 'off', spellcheck: 'false',
     onfocus: (e) => { if (e.target.value.startsWith('••••')) e.target.value = ''; },
     onchange: (e) => { const v = e.target.value.trim(); if (v) saveSetting({ [k]: v }); } });
-  panels.push(await keysPanel(s, keyInput, saveSetting, h('div', { class: 'test-out' })));
-  if (!fresh()) return;
-  $view.replaceChildren(
-    h('h1', { class: 'page' }, 'Admin'),
-    h('p', { class: 'sub' }, 'Only you see this page. Changes here apply to everyone on the team; Grant and Christian can read team settings but can’t change them.'),
-    ...panels);
+  return keysPanel(s, keyInput, saveSetting, h('div', { class: 'test-out' }));
 }
 
 // Settings for Cue for clients: their account, and a word on who sees what.
@@ -403,13 +442,16 @@ async function keysPanel(s, keyInput, save, out) {
     WEB ? null : deckMaker(s, keyInput, save));
 }
 
+// A Check button always answers: a request that fails shows why and the button comes back.
+const checkFailed = (e) => ({ ok: false, error: `Could not check: ${String(e && e.message || e).slice(0, 120)}` });
+
 // The dialer's key, kept on this computer only (the one that writes the pre-call briefs).
 // With it, each brief also reads our caller's phone call with the prospect. Cue only reads.
 function dialerKey(keyInput) {
   const out = h('span', { class: 'saved' });
   const check = h('button', { class: 'btn', onclick: async () => {
     check.disabled = true; out.textContent = 'Checking…';
-    const r = await call('callcloud:check');
+    const r = await call('callcloud:check').catch(checkFailed);
     check.disabled = false;
     out.textContent = r.ok ? `Connected${r.workspace ? ` to ${r.workspace}` : ''}. Briefs will include the setter’s call from the next run.` : r.error;
   } }, 'Check');
@@ -426,7 +468,7 @@ function deckMaker(s, keyInput, saveSetting) {
   const out = h('span', { class: 'saved' });
   const check = h('button', { class: 'btn', onclick: async () => {
     check.disabled = true; out.textContent = 'Checking…';
-    const r = await call('deck:check');
+    const r = await call('deck:check').catch(checkFailed);
     check.disabled = false;
     out.textContent = r.ok ? `Connected${r.master ? `: it copies “${r.master}”` : ''}. Briefs get a Deck button from the next run.` : r.error;
   } }, 'Check');

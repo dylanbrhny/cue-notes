@@ -543,36 +543,6 @@ async function renderFiles() {
   });
 }
 
-// Files section on a call page (attach button + drop anywhere on the page).
-function callFilesSection(c) {
-  if (!authState.user) return null;
-  const list = h('div', { class: 'file-list' });
-  const load = async () => {
-    const files = await call('files:list', c.id);
-    list.replaceChildren(...(files.length ? fileRows(files, { showCall: false, onChange: load }) : [h('div', { class: 'placeholder', style: 'font-size:13px' }, 'Drop files here or attach them: decks, contracts, screenshots (up to 50 MB each).')]));
-  };
-  load();
-  const attach = h('button', { class: 'link-btn', onclick: async () => {
-    attach.textContent = 'Uploading…';
-    const r = await call('files:attach', c.id);
-    attach.textContent = 'Attach files';
-    if (!r.ok) alert(r.error); load();
-  } }, 'Attach files');
-  const sec = h('div', { class: 'section files-drop' }, h('div', { class: 'section-head' }, h('h2', {}, 'Files'), attach), list);
-  sec.addEventListener('dragover', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); sec.classList.add('drop'); } });
-  sec.addEventListener('dragleave', () => sec.classList.remove('drop'));
-  sec.addEventListener('drop', async (e) => {
-    if (!e.dataTransfer?.files?.length) return;
-    e.preventDefault(); sec.classList.remove('drop');
-    const paths = [...e.dataTransfer.files].map((f) => window.cue.pathForFile(f)).filter(Boolean);
-    attach.textContent = 'Uploading…';
-    const r = await call('files:drop', { meetingId: c.id, paths });
-    attach.textContent = 'Attach files';
-    if (!r.ok) alert(r.error); load();
-  });
-  return sec;
-}
-
 // ---------------------------------------------------------------------------
 // Spaces
 // ---------------------------------------------------------------------------
