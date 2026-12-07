@@ -280,15 +280,17 @@ async function teamSettingsPanels(s) {
     off: 'Updates are checked in installed copies only.',
     idle: 'Checking for updates shortly…',
     current: 'You have the latest version.',
-    available: `Version ${up.latest} is available.`,
+    available: up.auto ? `Version ${up.latest} is on its way.` : `Version ${up.latest} is available.`,
     downloading: `Downloading ${up.latest}… ${up.progress || 0}%`,
-    ready: `Version ${up.latest} is downloaded and ready.`,
+    ready: up.failed === up.latest
+      ? `Version ${up.latest} is downloaded. It couldn’t go in by itself, so it goes in the next time you quit Cue.`
+      : `Version ${up.latest} is downloaded. Cue puts it in by itself when you’re not using it, never during a call.`,
     downloaded: `Version ${up.latest} was saved to Downloads. Open it and drag Cue into Applications.`,
     error: `Couldn't check for updates: ${up.error || ''}`,
   }[up.status] || '';
   const upBtns = [];
-  if (up.status === 'ready') upBtns.push(h('button', { class: 'btn primary allow', onclick: async () => { const r = await call('update:install'); if (!r.ok) alert(r.error); } }, 'Restart to update'));
-  if (up.status === 'available' && info.platform === 'darwin') upBtns.push(h('button', { class: 'btn primary allow', onclick: async (e) => { e.target.disabled = true; e.target.textContent = 'Downloading…'; const r = await call('update:mac'); e.target.disabled = false; e.target.textContent = r.ok ? 'Opened' : 'Download update'; if (!r.ok) alert(r.error); } }, 'Download update'));
+  if (up.status === 'ready') upBtns.push(h('button', { class: 'btn allow', onclick: async () => { const r = await call('update:install'); if (!r.ok) alert(r.error); } }, 'Update now'));
+  if (up.status === 'available' && !up.auto && info.platform === 'darwin') upBtns.push(h('button', { class: 'btn primary allow', onclick: async (e) => { e.target.disabled = true; e.target.textContent = 'Downloading…'; const r = await call('update:mac'); e.target.disabled = false; e.target.textContent = r.ok ? 'Opened' : 'Download update'; if (!r.ok) alert(r.error); } }, 'Download update'));
   if (up.status !== 'off' && up.status !== 'downloading' && up.status !== 'ready') upBtns.push(h('button', { class: 'btn allow', onclick: async () => { await call('update:check'); renderSettings(); } }, 'Check now'));
   panels.push(h('div', { class: 'panel' }, h('h3', {}, 'Updates'),
     h('div', { class: 'hint', style: 'margin-bottom:10px;font-size:12.5px;color:var(--text-2);line-height:1.5' }, `Cue ${up.current || info.version}. ${upText}`),
@@ -384,10 +386,10 @@ async function clientSettingsPanels() {
   if (WEB) return panels;
   const up = await call('update:state');
   panels.push(h('div', { class: 'panel' }, h('h3', {}, 'Updates'),
-    h('div', { class: 'hint', style: 'margin-bottom:10px' }, `Cue ${up.current || info.version}. ${up.status === 'current' ? 'You have the latest version.' : up.status === 'ready' ? `Version ${up.latest} is ready.` : up.status === 'available' ? `Version ${up.latest} is available.` : 'Cue updates itself.'}`),
-    up.status === 'ready' ? h('button', { class: 'btn primary allow', onclick: async () => { const r = await call('update:install'); if (!r.ok) alert(r.error); } }, 'Restart to update') : null,
-    // Macs (teammates and clients) download the new version themselves.
-    up.status === 'available' && info.platform === 'darwin' ? h('button', { class: 'btn primary allow', onclick: async (e) => { e.target.disabled = true; e.target.textContent = 'Downloading…'; const r = await call('update:mac'); e.target.disabled = false; e.target.textContent = r.ok ? 'Opened' : 'Download update'; if (!r.ok) alert(r.error); } }, 'Download update') : null));
+    h('div', { class: 'hint', style: 'margin-bottom:10px' }, `Cue ${up.current || info.version}. ${up.status === 'current' ? 'You have the latest version.' : up.status === 'ready' ? `Version ${up.latest} is downloaded. Cue puts it in by itself when you’re not using it, never during a call.` : up.status === 'available' && !up.auto ? `Version ${up.latest} is available.` : 'Cue updates itself.'}`),
+    up.status === 'ready' ? h('button', { class: 'btn allow', onclick: async () => { const r = await call('update:install'); if (!r.ok) alert(r.error); } }, 'Update now') : null,
+    // A Mac where Cue can't replace itself: the new version is downloaded by hand.
+    up.status === 'available' && !up.auto && info.platform === 'darwin' ? h('button', { class: 'btn primary allow', onclick: async (e) => { e.target.disabled = true; e.target.textContent = 'Downloading…'; const r = await call('update:mac'); e.target.disabled = false; e.target.textContent = r.ok ? 'Opened' : 'Download update'; if (!r.ok) alert(r.error); } }, 'Download update') : null));
   return panels;
 }
 

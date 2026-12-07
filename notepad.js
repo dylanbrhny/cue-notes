@@ -252,6 +252,55 @@ function markdownShortcut(editor) {
   return true;
 }
 
+// ---- notes while they are being written ---------------------------------------------------
+// The call's page shows the notes as they come in: each finished line appears under the last.
+// Only whole lines are shown (half a line of markdown would flicker), and a coaching call
+// shows the part that stays on the Notes tab, so nothing jumps when the notes are done.
+function flowText(text, mode, done = false) {
+  let t = String(text || '');
+  if (!done) { const cut = t.lastIndexOf('\n'); t = cut < 0 ? '' : t.slice(0, cut); }
+  return (mode === 'notes' ? t : splitCoaching(t).notes).trim();
+}
+// Make `live` hold what `fresh` holds, touching only what changed: a line that is already
+// there stays as it is (its fade is not started again), a new one is added and marked.
+function flowInto(live, fresh, mark) {
+  const a = [...live.childNodes];
+  const b = [...fresh.childNodes];
+  const same = (x, y) => x.nodeType === y.nodeType && x.nodeName === y.nodeName && x.textContent === y.textContent;
+  let i = 0;
+  while (i < a.length && i < b.length && same(a[i], b[i])) i++;
+  // The first that differs, when it is the same kind of block and holds lines itself (a list
+  // that got another bullet, a bullet that got bullets under it): go inside, don't redraw it.
+  if (i < a.length && i < b.length && a[i].nodeType === 1 && a[i].nodeName === b[i].nodeName && /^(UL|OL|LI|BLOCKQUOTE)$/.test(a[i].nodeName)) { flowInto(a[i], b[i], mark); i++; }
+  for (const old of a.slice(i)) old.remove();
+  for (const n of b.slice(i)) {
+    const el = n.cloneNode(true);
+    if (el.nodeType === 1) { if (/^(UL|OL)$/.test(el.nodeName)) [...el.children].forEach(mark); else mark(el); }
+    live.append(el);
+  }
+}
+// The view: "Writing notes…" until the first line is in, then the Notes tab filling up.
+// view.flow(text, { quiet }) takes the whole text so far; quiet: no fade (lines that were
+// already shown before the page was drawn again).
+function notesFlowView(mode, label = 'Writing notes') {
+  const doc = h('div', { class: 'notepad md np-flow' });
+  const wrap = h('div', { class: 'notepad-wrap' }, h('div', { class: 'placeholder' }, h('span', { class: 'spin' }), `${label}…`));
+  let started = false;
+  wrap.flow = (text, { quiet = false } = {}) => {
+    const md = flowText(text, mode);
+    if (!md) { if (started) doc.replaceChildren(); return; }
+    if (!started) {
+      started = true;
+      wrap.replaceChildren(h('div', { class: 'np-tabs' }, h('button', { class: 'on', tabindex: '-1' }, 'Notes'), h('span', { class: 'np-key np-writing' }, h('span', { class: 'spin' }), label)), doc);
+    }
+    const fresh = document.createElement('div');
+    fresh.innerHTML = renderMd(md);
+    let n = 0;
+    flowInto(doc, fresh, (el) => { if (quiet || !el.classList) return; el.classList.add('np-in'); el.style.animationDelay = `${Math.min(n++, 10) * 45}ms`; });
+  };
+  return wrap;
+}
+
 function notepad(c, { onSaved, extra = null, transcript = null, names } = {}) {
   const myLines = String(c.myNotes || '').split(/\r?\n/).map((l) => l.replace(/^\s*([-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
   const mine = new Set((c.notesMine || []).map(normLine));

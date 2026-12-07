@@ -497,6 +497,15 @@ setInterval(() => {
 // A finished call
 // ---------------------------------------------------------------------------
 
+// Notes while they are being written: the text so far for each call (from the app), and the
+// view on screen that is showing one of them.
+const flowTexts = new Map();
+let flowView = null;      // { id, view }
+window.cue.on('notes:writing', (p) => {
+  if (!p || !p.id) return;
+  flowTexts.set(p.id, String(p.text || ''));
+  if (flowView && flowView.id === p.id && document.contains(flowView.view)) flowView.view.flow(p.text);
+});
 let undoRewrite = null;   // { id, aiNotes, notesMine, template } right after "Rewrite notes"
 let activeNotepad = null; // the open call's notepad (to save pending edits before leaving)
 
@@ -523,8 +532,12 @@ async function renderCall(id) {
     const before = { aiNotes: c.aiNotes || '', notesMine: np?.edits?.() || c.notesMine || [] };
     if (before.aiNotes && before.notesMine.length && !confirm('Write the notes again? Your edits to the AI notes will be replaced (your own notes stay, and you can undo right after).')) return;
     np?.flush?.();
-    body.replaceChildren(h('div', { class: 'placeholder' }, h('span', { class: 'spin' }), templateName ? `Writing notes with “${templateName}”…` : 'Writing notes…'));
+    // The new notes come in line by line while they are written (a template writes plain notes).
+    flowTexts.delete(id);
+    flowView = { id, view: notesFlowView(presetId ? 'notes' : c.mode, templateName ? `Writing notes with “${templateName}”` : 'Writing notes') };
+    body.replaceChildren(flowView.view);
     const r = await call('calls:rewrite', presetId ? { id, presetId } : id);
+    flowTexts.delete(id);
     if (r && r.ok === false) { if (route.view === 'call' && route.id === id) renderCall(id); alert(r.error); return; }
     undoRewrite = before.aiNotes ? { id, ...before, template: r?.template || templateName } : null;
     if (route.view === 'call' && route.id === id) renderCall(id);
@@ -646,7 +659,11 @@ async function renderCall(id) {
 
   const np = c.status === 'writing' ? null : notepad(c, { names, transcript: h('div', { class: 'lines' }, (c.transcript || []).map((s) => lineRow(s, null, false, names))) });
   activeNotepad = np;
-  const body = h('div', { class: 'call-body' }, np || h('div', { class: 'placeholder' }, h('span', { class: 'spin' }), 'Writing notes…'));
+  // Still being written: the notes come in line by line. What was already shown before this
+  // redraw is put back as it was, without fading in again.
+  flowView = np ? null : { id, view: notesFlowView(c.mode) };
+  if (np) flowTexts.delete(id); else if (flowTexts.get(id)) flowView.view.flow(flowTexts.get(id), { quiet: true });
+  const body = h('div', { class: 'call-body' }, np || flowView.view);
   const undoBar = undoRewrite?.id === id ? h('div', { class: 'banner undo-bar' },
     h('span', { class: 'grow' }, `Notes rewritten${undoRewrite.template ? ` with “${undoRewrite.template}”` : ''}.`),
     h('button', { class: 'btn', onclick: async () => {
