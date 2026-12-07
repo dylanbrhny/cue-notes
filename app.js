@@ -66,6 +66,7 @@ const ICON = {
   shield: lineIcon('M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z M9 12l2 2 4-4'),
   plus: lineIcon('M12 5v14 M5 12h14'),
   pen: lineIcon('M12 20h9 M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z'),
+  picture: lineIcon('M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M3 16l5-5 5 5 3-3 5 5 M15.5 9h.01'),
   globe: lineIcon('M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'),
   laptop: lineIcon('M4 5h16a1 1 0 0 1 1 1v10H3V6a1 1 0 0 1 1-1z M1 19h22'),
   back: lineIcon('M19 20 9 12l10-8v16z M5 19V5'),
@@ -712,6 +713,72 @@ let presetDraft = null;      // { mode: 'new' | 'improve', kind, baseId, preset 
 let genRequest = null;       // the last generate request, so a question re-runs it with the answers
 let improveText = '';        // the "what to change" box, kept across the re-render
 let genError = '';           // a Generate failure, kept so the re-render still shows it
+const improvePics = [];      // pictures attached to the "what to change" box, kept the same way
+const genPics = [];          // pictures attached to Generate with AI
+
+// Pictures that go to Claude with a preset request (a screenshot of a message, notes, a slide).
+// Each is made small here (longest side 1,568px, JPEG), so a phone photo costs no more than a
+// screenshot. They are sent with the one request and never stored.
+const PICS_MAX = 6;
+async function shrinkPicture(file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1568 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k));
+  c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';   // a see-through picture gets a white ground
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  if (bmp.close) bmp.close();
+  const url = c.toDataURL('image/jpeg', 0.88);
+  return { name: file.name || 'Picture', media_type: 'image/jpeg', data: url.slice(url.indexOf(',') + 1), url };
+}
+const picsToSend = (pics) => pics.map(({ media_type, data }) => ({ media_type, data }));
+// The strip of attached pictures with its "Add pictures" button. pics is the kept list (changed in
+// place). watch(el) makes a box take pictures pasted into it or dropped on it.
+function pictureStrip(pics) {
+  const strip = h('div', { class: 'pics' });
+  const note = h('span', { class: 'pic-note' });
+  const draw = () => {
+    strip.replaceChildren(...pics.map((pic, i) => h('div', { class: 'pic', title: pic.name },
+      h('img', { src: pic.url, alt: pic.name }),
+      h('button', { type: 'button', class: 'pic-x', title: 'Remove this picture', 'aria-label': `Remove ${pic.name}`, onclick: () => { pics.splice(i, 1); note.textContent = ''; draw(); } }, h('span', { html: ICON.x, style: 'display:inline-grid;width:10px;height:10px' })))));
+    strip.hidden = !pics.length;
+  };
+  const add = async (files) => {
+    const images = [...(files || [])].filter((f) => f && /^image\//.test(f.type || ''));
+    if (!images.length) return false;
+    note.textContent = '';
+    for (const f of images) {
+      if (pics.length >= PICS_MAX) { note.textContent = `Up to ${PICS_MAX} pictures.`; break; }
+      try { pics.push(await shrinkPicture(f)); } catch { note.textContent = 'Cue could not read that picture.'; }
+      draw();
+    }
+    return true;
+  };
+  const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: async (e) => { await add(e.target.files); e.target.value = ''; } });
+  const button = h('button', { type: 'button', class: 'pic-add', title: 'Add pictures: a screenshot of a message, notes, a slide. You can also paste or drop them.', onclick: () => pick.click() },
+    h('span', { html: ICON.picture, style: 'display:inline-grid;width:16px;height:16px' }), 'Add pictures');
+  const watch = (el) => {
+    el.addEventListener('paste', (e) => { const files = [...(e.clipboardData?.files || [])]; if (files.some((f) => /^image\//.test(f.type || ''))) { e.preventDefault(); add(files); } });
+    el.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); el.classList.add('pic-drop'); } });
+    el.addEventListener('dragleave', () => el.classList.remove('pic-drop'));
+    el.addEventListener('drop', (e) => { el.classList.remove('pic-drop'); if (e.dataTransfer?.files?.length) { e.preventDefault(); add(e.dataTransfer.files); } });
+    return el;
+  };
+  draw();
+  return { strip, button, note, pick, watch, add };
+}
+// A text box that grows with what is typed or pasted into it, up to a point, then scrolls.
+// The page is built before it is shown, so the box is sized when it lands on the page (and again
+// when its width changes), never while it is still off the page and has no size to measure.
+function growBox(box, max = 320) {
+  const fit = () => { if (!box.isConnected) return; box.style.height = 'auto'; box.style.height = `${Math.min(box.scrollHeight + 2, max)}px`; };
+  box.addEventListener('input', fit);
+  new ResizeObserver(fit).observe(box);
+  return box;
+}
 
 // The prospect's own words, and the call they were said on ("Falcon Machine closing · Dec 1").
 const quoteFrom = (name) => String(name || '').replace(/\s*\((\d{4})-(\d{2})-(\d{2})\)$/, (m, y, mo, d) => ` · ${new Date(`${y}-${mo}-${d}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' })}`);
@@ -905,13 +972,15 @@ async function renderPresetsInner() {
     const script = h('textarea', { rows: 5, placeholder: 'Optional: a script, call notes or a playbook section', value: prev.script || '' });
     const learn = h('input', { type: 'checkbox', checked: prev.fromCalls !== false });
     const err = h('div', { class: 'form-error' }, genError);
-    const go1 = h('button', { class: 'btn primary', onclick: () => run({ kind: kind.value, description: desc.value.trim(), script: script.value, fromCalls: learn.checked && kind.value === 'coach' }) }, 'Generate');
+    const gp = pictureStrip(genPics);
+    gp.watch(desc); gp.watch(script);
+    const go1 = h('button', { class: 'btn primary', onclick: () => run({ kind: kind.value, description: desc.value.trim(), script: script.value, images: picsToSend(genPics), fromCalls: learn.checked && kind.value === 'coach' }) }, 'Generate');
     // Generate (or run again with the answers to the questions). The draft is shown, not saved.
     // Errors are kept in genError: the page is rebuilt after a failure, and the message must survive that.
     async function run(req) {
       genRequest = req; genError = ''; presetDraft = null;
-      if (!req.description && !req.script.trim()) { genError = 'Describe the call, or paste a script to build from.'; return renderPresets(); }
-      go1.disabled = true; go1.textContent = 'Writing… (about a minute)';
+      if (!req.description && !req.script.trim() && !(req.images || []).length) { genError = 'Describe the call, or paste a script or a picture to build from.'; return renderPresets(); }
+      go1.disabled = true; go1.textContent = 'Writing… (a minute or two)';
       const r = await call('presets:generate', req);
       go1.disabled = false; go1.textContent = 'Generate';
       if (!r.ok) { genError = r.error; return renderPresets(); }
@@ -924,7 +993,7 @@ async function renderPresetsInner() {
       const np = presetDraft.kind === 'notes'
         ? { ...base, kind: 'notes', sections: g.sections || [], checklist: [], objections: [] }
         : { ...base, checklist: g.checklist.map(({ id, label, counts, phrases }) => ({ id, label, counts, phrases })), objections: g.objections.map(({ id, title, trigger, phrases, caveat, response }) => ({ id, title, trigger, phrases, caveat, response, links: [] })) };
-      presets.push(np); presetEditing = np.id; presetDraft = null;
+      presets.push(np); presetEditing = np.id; presetDraft = null; genPics.length = 0;
       await call('presets:save', presets); presetsChanged(); renderPresets();
     };
     const discardNew = () => { presetDraft = null; renderPresets(); };
@@ -940,6 +1009,8 @@ async function renderPresetsInner() {
         field('Make a', kind),
         field('What kind of call is it?', desc),
         field('Build it from', script),
+        h('div', { class: 'pic-row' }, gp.button, gp.note, gp.pick),
+        gp.strip,
         h('label', { class: 'toggle' }, learn, h('span', { class: 'tx' }, h('b', {}, 'Learn from our recent calls'), h('span', {}, 'Reads the transcripts of our recent sales calls, won and lost, so the objections match what prospects really say.'))),
         err,
         h('div', { class: 'gen-go' }, go1)),
@@ -950,18 +1021,22 @@ async function renderPresetsInner() {
   if (!p) { $view.replaceChildren(h('h1', { class: 'page' }, 'Presets'), tabs); return; }
 
   // Improve the open preset with AI: the proposed changes are shown; Accept writes them.
-  const improveInput = h('input', { type: 'text', class: 'input', value: improveText, oninput: (e) => { improveText = e.target.value; }, placeholder: 'e.g. add an objection for "we tried an agency before", make the beats shorter' });
+  // The box takes as much as is pasted into it (notes, a message from someone, a long brief) and pictures.
+  const improveInput = growBox(h('textarea', { rows: 1, value: improveText, oninput: (e) => { improveText = e.target.value; }, placeholder: 'What should change? A line is fine, so is a long brief or a pasted message. Pictures too.' }));
+  const ip = pictureStrip(improvePics);
   const improveErr = h('div', { class: 'form-error' });
   const improveBtn = h('button', { class: 'btn', onclick: async () => {
     improveErr.textContent = '';
-    improveBtn.disabled = true; improveBtn.textContent = 'Reading our calls… (about a minute)';
-    const r = await call('presets:generate', { kind: p.kind === 'notes' ? 'notes' : 'coach', existing: JSON.parse(JSON.stringify(p)), instructions: improveText.trim() || 'Nothing specific. Change only what our recent calls or the playbook give a clear reason to change, and leave everything else exactly as it is.', fromCalls: p.kind !== 'notes' });
+    improveBtn.disabled = true; improveBtn.textContent = p.kind === 'notes' ? 'Writing… (about a minute)' : 'Reading our calls… (a minute or two)';
+    const nothing = !improveText.trim() && !improvePics.length;
+    const r = await call('presets:generate', { kind: p.kind === 'notes' ? 'notes' : 'coach', existing: JSON.parse(JSON.stringify(p)), instructions: improveText.trim() || (nothing ? 'Nothing specific. Change only what our recent calls or the playbook give a clear reason to change, and leave everything else exactly as it is.' : 'See the pictures: make the changes they call for.'), images: picsToSend(improvePics), fromCalls: p.kind !== 'notes' });
     improveBtn.disabled = false; improveBtn.textContent = 'Improve with AI';
     if (!r.ok) { improveErr.textContent = r.error; return; }
     presetDraft = { mode: 'improve', kind: p.kind === 'notes' ? 'notes' : 'coach', baseId: p.id, preset: r.preset };
     renderPresets();
   } }, 'Improve with AI');
-  const improveRow = h('div', { class: 'improve' }, h('span', { html: ICON.pen, style: 'display:inline-grid;width:16px;height:16px;color:var(--text-3)' }), improveInput, improveBtn);
+  const improveRow = ip.watch(h('div', { class: 'improve' }, improveInput, ip.strip,
+    h('div', { class: 'improve-foot' }, ip.button, ip.note, ip.pick, h('span', { class: 'grow' }), improveBtn)));
   // Accept: keep the preset's name, description and settings; change only the beats and objections the diff lists and the person left ticked.
   const acceptImprove = async () => {
     const g = presetDraft.preset;
@@ -974,6 +1049,7 @@ async function renderPresetsInner() {
         checklist: pickedItems(p.checklist || [], g.checklist, 'beats', skip).map((b) => ({ ...(bBy.get(b.id) || {}), id: b.id, label: b.label, counts: b.counts, phrases: b.phrases })),
         objections: pickedItems(p.objections || [], g.objections, 'objections', skip).map((o) => ({ ...(oBy.get(o.id) || { links: [] }), id: o.id, title: o.title, trigger: o.trigger, phrases: o.phrases, caveat: o.caveat, response: o.response })) };
     presets[presets.indexOf(p)] = np; presetDraft = null;
+    improveText = ''; improvePics.length = 0;   // the ask is done; Discard keeps it, to reword and run again
     await call('presets:save', presets); presetsChanged(); renderPresets();
   };
   const discardImprove = () => { presetDraft = null; renderPresets(); };
