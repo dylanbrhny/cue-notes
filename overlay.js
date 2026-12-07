@@ -282,7 +282,7 @@ function nextBeat(open) {
   const rest = open.filter((i) => i !== good);
   const line = (i, main) => h('div', { class: `beat ${main ? '' : 'small'}` },
     h('button', { class: 'tick', title: 'Tick it by hand', 'aria-label': `Tick: ${i.label}`, html: ICON.check, onclick: () => call('call:toggle', i.id) }),
-    h('span', { class: 'txt', title: i.say ? `${i.label}\nFor them: ${i.say}` : i.label }, i.label, main && i.say ? h('span', { class: 'say' }, i.say) : null),
+    h('span', { class: 'txt', title: i.say ? `${i.label}\nFor them: ${i.say}` : i.label }, i.label, onlyTag(i), main && i.say ? h('span', { class: 'say' }, i.say) : null),
     skipBtn(i));
   return h('div', { class: 'next' },
     good ? h('div', { class: 'label good' }, 'Good moment to') : h('div', { class: 'label' }, `Still to cover · ${open.length}`),
@@ -290,6 +290,11 @@ function nextBeat(open) {
     good && state.winHint ? h('div', { class: 'win-hint' }, state.winHint) : null,
     ...(good ? rest.slice(0, 2) : rest.slice(0, 3)).map((i) => line(i, false)),
     (good ? rest.length > 2 : rest.length > 3) ? h('button', { class: 'then', title: 'Show every beat', onclick: () => { showList = true; showBook = false; showBrief = false; render(); } }, `+${rest.length - (good ? 2 : 3)} more`) : null);
+}
+
+// A beat the prep added for this call only (the preset doesn't have it): a quiet word after it.
+function onlyTag(i) {
+  return i.extra ? h('span', { class: 'only', title: 'Added for this prospect. It is not in the preset.' }, 'This call') : null;
 }
 
 // "Not for this call": the beat leaves the count (bring it back from the full list).
@@ -306,7 +311,7 @@ function fullList(s) {
     class: ['row', i.done && 'done', i.id === s.goodNow && 'is-next'].filter(Boolean).join(' '),
     title: i.done ? (i.evidence ? `Covered: "${i.evidence}"` : 'Covered') : `Click to tick by hand${i.say ? `\nFor them: ${i.say}` : ''}`,
     onclick: () => call('call:toggle', i.id),
-  }, h('span', { class: 'box', html: ICON.check }), h('span', { class: 't' }, i.label, !i.done && i.say ? h('span', { class: 'say' }, i.say) : null), i.done ? null : skipBtn(i));
+  }, h('span', { class: 'box', html: ICON.check }), h('span', { class: 't' }, i.label, onlyTag(i), !i.done && i.say ? h('span', { class: 'say' }, i.say) : null), i.done ? null : skipBtn(i));
   return h('ul', { class: 'list' },
     [...open, ...done].map(row),
     skipped.length ? h('li', { class: 'list-head' }, `Not for this call · ${skipped.length}`) : null,

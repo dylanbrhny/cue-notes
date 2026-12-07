@@ -653,7 +653,7 @@ async function coachingPanel() {
     h('label', { class: 'toggle', style: 'margin-top:14px' },
       h('input', { type: 'checkbox', checked: c.prospect_research !== false, onchange: (e) => save({ prospect_research: e.target.checked }) }),
       h('span', { class: 'tx' }, h('b', {}, 'Research the prospect before coaching calls'),
-        h('span', {}, 'A few minutes before the call, Cue reads their website and the team’s past calls with them, words each beat for them, and sets aside beats that clearly don’t fit. The rep can bring any back.'))));
+        h('span', {}, 'A few minutes before the call, Cue reads their website, their brief and the team’s past calls with them. The call stays the preset’s: Cue words each beat for them, sets aside beats that clearly don’t fit, and may add one or two beats for that call only. The rep can bring a beat back or set one aside.'))));
 }
 
 async function shareDomainPanel() {

@@ -251,6 +251,8 @@ body.snap { background: #d9d6cf; }
 .skip:hover { background: var(--hud-hover); color: var(--ink); }
 .row .t { flex: 1; min-width: 0; }
 .row .say { color: var(--ink-3); }
+/* A beat added for this call only: a quiet word after its label, nothing more. */
+.only { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--ink-3); white-space: nowrap; }
 .list-head { list-style: none; margin: 8px 6px 2px; font-size: 11.5px; color: var(--ink-3); font-weight: 600; }
 .row.skipped { cursor: default; color: var(--ink-3); }
 .row.skipped .lbl { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-3) 60%, transparent); }

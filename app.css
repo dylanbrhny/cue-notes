@@ -1025,6 +1025,8 @@ body.viewing-as #main { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--acc
 /* Checklist beats that weren't for this call, and the line to say for this prospect */
 .checks .grow { flex: 1; min-width: 0; }
 .checks .say { display: block; font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
+/* A beat added for this call only: a quiet word after its label. */
+.checks .only { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
 .checks li.skipped .label { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--line-2); }
 .checks li.skipped .ev { font-style: normal; }
 .checks .ev.revoked { font-style: normal; }

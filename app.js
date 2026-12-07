@@ -454,19 +454,22 @@ function coverage(done, total) {
     h('span', { class: 'segs' }, Array.from({ length: total }, (_, i) => h('i', { class: i < done ? 'on' : '' }))));
 }
 
+// A beat the prep added for this call only (the preset doesn't have it): a quiet word after it.
+const onlyTag = (i) => (i.extra ? h('span', { class: 'only', title: 'Added for this prospect. It is not in the preset.' }, 'This call') : null);
+
 // One beat: ticked, open (with what to say for this prospect, from the prep), or not for
 // this call (with why, and who said so). Live rows tick on click and can be skipped.
 function checkRow(i, isLive) {
   if (i.skipped) {
     return h('li', { class: 'skipped', title: 'Not for this call: doesn’t count for or against the rep' },
       h('span', { class: 'box skip-box' }),
-      h('span', { class: 'grow' }, h('span', { class: 'label' }, i.label),
+      h('span', { class: 'grow' }, h('span', { class: 'label' }, i.label), onlyTag(i),
         h('span', { class: 'ev' }, `Not for this call${i.skipReason ? `: ${i.skipReason}` : ''}${i.skipBy && i.skipBy !== 'manual' ? ' (Cue)' : ''}`)),
       isLive ? h('button', { class: 'link-btn', onclick: (e) => { e.stopPropagation(); call('call:skip', { id: i.id, skip: false }); } }, 'Bring back') : null);
   }
   return h('li', { class: `${i.done ? 'done' : ''} ${isLive ? 'live' : ''}`, onclick: isLive ? () => call('call:toggle', i.id) : null, title: isLive ? 'Click to tick by hand' : null },
     h('span', { class: 'box', html: i.done ? ICON.check : '' }),
-    h('span', { class: 'grow' }, h('span', { class: 'label' }, i.label), i.done && i.evidence ? h('span', { class: 'ev' }, `“${i.evidence}”`) : null,
+    h('span', { class: 'grow' }, h('span', { class: 'label' }, i.label), onlyTag(i), i.done && i.evidence ? h('span', { class: 'ev' }, `“${i.evidence}”`) : null,
       !i.done && i.revoked?.reason ? h('span', { class: 'ev revoked', title: i.revoked.evidence ? `Ticked during the call on: “${i.revoked.evidence}”` : null }, `Not counted: ${i.revoked.reason}`) : null,
       !i.done && i.missed ? h('span', { class: 'ev revoked' }, `Missed: ${i.missed}`) : null,
       !i.done && i.say ? h('span', { class: 'say' }, `For them: ${i.say}`) : null),
