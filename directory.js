@@ -208,47 +208,101 @@ async function liveNowSection() {
 // The brief for a prospect meeting (written from Salesforce, the booking form, their website
 // and past calls), opened under its row in Coming up. Estimates say so.
 const openBriefs = new Set(); // meetings whose brief is open, kept while Home redraws
-const BASIS_TIP = { salesforce: 'From Salesforce', booking: 'From the booking form', website: 'From their website', research: 'From a research note', call: 'From a past call', estimate: 'Cue’s estimate, not a fact' };
-function briefPanel(b) {
+const BASIS_TIP = { salesforce: 'From Salesforce', booking: 'From the booking form', website: 'From their website', research: 'From a research note', call: 'From a past call', setter: 'From our caller’s phone call with them', estimate: 'Cue’s estimate, not a fact' };
+function briefPanel(b, { enter = false } = {}) {
   const x = b.brief || {};
-  const row = (k, v, cls = '') => (v ? h('div', { class: `cb-row ${cls}` }, h('span', { class: 'cb-k' }, k), h('span', { class: 'cb-v' }, v)) : null);
-  const booked = [x.booked?.by ? `by ${x.booked.by}` : '', x.booked?.via ? (x.booked.via === 'Cal.com' ? 'on Cal.com' : `by ${x.booked.via.toLowerCase()}`) : '', x.booked?.on ? new Date(`${x.booked.on}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''].filter(Boolean).join(' · ');
+  const shortDay = (on) => (on ? new Date(`${on}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
+  // A titled part of the brief; nothing is drawn for a part with nothing in it.
+  const sec = (k, body, cls = '') => (body ? h('div', { class: `cb-sec ${cls}` }, h('div', { class: 'cb-k' }, k), h('div', { class: 'cb-v' }, body)) : null);
+  const lines = (xs, cls = 'cb-list') => ((xs || []).length ? h('ul', { class: cls }, xs.map((l) => h('li', {}, l))) : null);
+  // "Booked by Daniel on Cal.com, Dec 4": the same words the card before a call uses.
+  const how = [x.booked?.by ? `by ${x.booked.by}` : '', x.booked?.via ? (x.booked.via === 'Cal.com' ? 'on Cal.com' : `by ${x.booked.via.toLowerCase()}`) : ''].filter(Boolean).join(' ');
+  const booked = [how, shortDay(x.booked?.on)].filter(Boolean).join(how ? ', ' : '');
   const buyer = [x.buyer?.name, x.buyer?.title].filter(Boolean).join(', ');
-  return h('div', { class: 'cu-brief' },
-    h('div', { class: 'cb-facts' }, (x.facts || []).map((f) => h('div', { class: `cb-fact ${f.basis === 'estimate' ? 'est' : ''}`, title: BASIS_TIP[f.basis] || '' },
-      h('span', { class: 'cb-k' }, f.k), h('span', { class: 'cb-v' }, f.basis === 'estimate' ? `${f.v} (est.)` : f.v)))),
-    row('Buyer', buyer), row('Booked', booked), row('Wants', x.goal),
-    row('Pain', x.pain?.text ? `${x.pain.text}${x.pain.source ? ` (${x.pain.source})` : ''}` : ''),
-    (x.history || []).length ? row('Before', h('span', {}, x.history.map((l) => h('span', { class: 'cb-li' }, l)))) : null,
-    (x.watch || []).length ? row('Watch out', h('span', {}, x.watch.map((l) => h('span', { class: 'cb-li' }, l))), 'warn') : null,
-    row('Open with', x.opener),
-    h('div', { class: 'cb-foot' }, `${x.website ? `${x.website} · ` : ''}From Salesforce, the booking form, their website and past calls. “est.” is an estimate.`));
+  const links = (x.links || []).length ? h('div', { class: 'cb-links' }, x.links.map((l) => h('a', { class: 'chip-btn', href: l.url, target: '_blank', rel: 'noopener noreferrer', title: l.url }, l.k))) : null;
+
+  // Who they are: the company, the person on the call, how the meeting came about.
+  const head = h('div', { class: 'cb-head' },
+    h('div', { class: 'cb-id' },
+      h('div', { class: 'cb-co' }, x.company || b.title || 'Prospect'),
+      buyer ? h('div', { class: 'cb-who' }, buyer) : null,
+      booked ? h('div', { class: 'cb-meta' }, `Booked ${booked}`) : null),
+    links);
+
+  const facts = (x.facts || []).length ? h('div', { class: 'cb-facts' }, x.facts.map((f) => h('div', { class: `cb-fact ${f.basis === 'estimate' ? 'est' : ''}`, title: BASIS_TIP[f.basis] || '' },
+    h('span', { class: 'cb-k' }, f.k), h('span', { class: 'cb-v' }, f.v, f.basis === 'estimate' ? h('span', { class: 'cb-est' }, ' est.') : null)))) : null;
+
+  // Our caller's phone call with them (from the dialer): their own words first, checked against
+  // the transcript before they were saved, then what was said, who called and how it ended.
+  const sc = x.call || {};
+  const callMeta = [sc.by ? `${sc.by} called` : '', shortDay(sc.on), sc.minutes ? `${sc.minutes} min` : '', sc.outcome].filter(Boolean).join(' · ');
+  const said = (sc.quotes || []).length ? h('div', { class: 'cb-said' }, sc.quotes.map((q) => h('blockquote', { class: 'cb-q', title: 'Their own words on the call' }, `“${q}”`))) : null;
+  const heard = lines(sc.lines);
+  const onCall = said || heard ? h('div', { class: 'cb-call' },
+    h('div', { class: 'cb-call-top' }, h('span', { class: 'cb-k' }, 'On the call'), callMeta ? h('span', { class: 'cb-meta' }, callMeta) : null),
+    h('div', { class: 'cb-call-body' }, said, heard)) : null;
+
+  const know = [
+    sec('Wants', x.goal),
+    sec('Pain', x.pain?.text ? [x.pain.text, x.pain.source ? h('span', { class: 'cb-src' }, ` (${x.pain.source})`) : null] : null),
+    sec('Decides', x.decider?.v ? h('span', { title: BASIS_TIP[x.decider.basis] || '' }, x.decider.v) : null),
+    sec('Timeline', x.timeline),
+    sec('Before', lines(x.history)),
+  ].filter(Boolean);
+  const plan = [
+    sec('Open with', x.opener, 'cb-open'),
+    sec('Ask', (x.ask || []).length ? h('ol', { class: 'cb-ask' }, x.ask.map((l) => h('li', {}, l))) : null),
+    sec('The math', x.math),
+    sec('Watch out', lines(x.watch, 'cb-list cb-watch')),
+  ].filter(Boolean);
+  const body = know.length || plan.length ? h('div', { class: 'cb-body' },
+    know.length ? h('div', { class: 'cb-col' }, h('div', { class: 'cb-col-k' }, 'What we know'), know) : null,
+    plan.length ? h('div', { class: 'cb-col cb-plan' }, h('div', { class: 'cb-col-k' }, 'For the call'), plan) : null) : null;
+
+  const from = ['Salesforce', 'the booking form', 'their website', onCall ? 'our caller’s phone call' : '', 'past calls'].filter(Boolean);
+  const sources = `From ${from.slice(0, -1).join(', ')} and ${from[from.length - 1]}`;
+  return h('div', { class: `cu-brief ${enter ? 'cb-enter' : ''}` }, head, facts, onCall, body,
+    h('div', { class: 'cb-foot' }, x.website ? h('span', {}, x.website) : null, h('span', {}, sources), (x.facts || []).some((f) => f.basis === 'estimate') ? h('span', {}, '“est.” is Cue’s estimate, not a fact') : null));
 }
 
-// Today's and tomorrow's meetings, with the template Cue would use.
+// Today's and tomorrow's meetings, with the template Cue would use, then the team's other
+// prospect meetings this week (the salesperson's, as the owner sees them). The next prospect
+// meeting opens its brief by itself, once: who they are is the first thing to read.
+let briefOpenedOnce = false;
 async function comingUp() {
-  const list = await call('calendar:upcoming');
+  const all = await call('calendar:upcoming');
+  const list = [...all.filter((e) => !e.team).slice(0, 6), ...all.filter((e) => e.team)].sort((a, b) => a.start - b.start);
   if (!list.length) return null;
+  const next = list.find((e) => e.brief);
+  const keyOf = (e) => e.brief?.id || `${e.start}|${e.title}`; // the brief's own id when there is one: it stays the same if the meeting moves
+  if (next && !briefOpenedOnce) { briefOpenedOnce = true; openBriefs.add(keyOf(next)); }
   const now = Date.now();
   const people = (e) => (e.attendees || []).filter((a) => !isOurs(a.email)).map((a) => a.name || (a.email || '').split('@')[0]).filter(Boolean);
-  return h('div', { class: 'coming-up' },
+  const draws = [];
+  const root = h('div', { class: 'coming-up' },
     h('div', { class: 'day-label' }, 'Coming up'),
-    list.slice(0, 6).map((e) => {
-      const live = e.start - 5 * 60_000 <= now && now <= e.end;
+    list.map((e) => {
+      const live = !e.team && e.start - 5 * 60_000 <= now && now <= e.end;
       const who = people(e);
-      const key = `${e.start}|${e.title}`;
+      const key = keyOf(e);
       const wrap = h('div', { class: 'cu-item' });
-      const draw = () => wrap.replaceChildren(
+      const draw = (enter = false) => wrap.replaceChildren(
         h('div', { class: `cu-row ${live ? 'now' : ''}` },
           h('span', { class: 'cu-time' }, live ? 'Now' : `${dayLabel(e.start) === 'Today' ? '' : `${dayLabel(e.start)} `}${timeOf(e.start)}`),
           h('span', { class: 'grow' }, h('b', {}, e.title || 'Meeting'), e.brief?.lines?.[0] ? h('span', { class: 'cu-sum' }, e.brief.lines[0]) : who.length ? h('span', {}, who.slice(0, 3).join(', ') + (who.length > 3 ? ` +${who.length - 3}` : '')) : null),
-          e.brief ? h('button', { class: `chip-btn cu-bb ${openBriefs.has(key) ? 'on' : ''}`, 'aria-expanded': String(openBriefs.has(key)), title: 'Who they are, who booked it, what they want', onclick: () => { if (openBriefs.has(key)) openBriefs.delete(key); else openBriefs.add(key); draw(); } }, 'Brief') : null,
+          e.brief ? h('button', { class: `chip-btn cu-bb ${openBriefs.has(key) ? 'on' : ''}`, 'aria-expanded': String(openBriefs.has(key)), title: 'Who they are, who booked it, what they want', onclick: () => { if (openBriefs.has(key)) openBriefs.delete(key); else openBriefs.add(key); draw(openBriefs.has(key)); } }, 'Brief') : null,
           e.presetName ? h('span', { class: 'cu-tpl', title: 'Template Cue will use' }, e.presetName.replace(/^Notes:\s*/, '')) : null,
-          WEB ? null : h('button', { class: `btn cu-go ${live ? 'primary' : ''}`, onclick: async () => { await call('call:start', { presetId: e.presetId, calendarEvent: e }); go({ view: 'live' }); } }, 'Start')),
-        e.brief && openBriefs.has(key) ? briefPanel(e.brief) : null);
+          e.team ? h('span', { class: 'cu-tpl cu-team', title: 'A teammate’s meeting: it isn’t on your calendar' }, 'Team') : null,
+          WEB || e.team ? null : h('button', { class: `btn cu-go ${live ? 'primary' : ''}`, onclick: async () => { await call('call:start', { presetId: e.presetId, calendarEvent: e }); go({ view: 'live' }); } }, 'Start')),
+        e.brief && openBriefs.has(key) ? briefPanel(e.brief, { enter: enter === true }) : null);
       draw();
+      draws.push(() => draw());
       return wrap;
     }));
+  // Home keeps this list to show at once next time: before it is shown again, each row is
+  // redrawn so a brief the person closed since is closed (and one they opened is open).
+  root.syncBriefs = () => draws.forEach((d) => d());
+  return root;
 }
 
 // Home's tabs (Notes, Companies, People, Files) open at once with what they showed last
@@ -333,6 +387,7 @@ async function renderNotesTab() {
       }, 250);
     };
     draw('');
+    d.soon?.syncBriefs?.();
     $view.replaceChildren(client ? h('h1', { class: 'page' }, 'Your calls') : tabBar('home'), client ? null : demoCard(), d.liveNow || null, d.crmQueue || null, d.nudge || null, d.soon || null,
       h('div', { class: 'row tab-tools' }, searchBox('Search titles, people, notes and transcripts', draw)),
       list);

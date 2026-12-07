@@ -698,6 +698,148 @@ async function renderCall(id) {
 
 let presetEditing = null;
 
+// Drafts from "Generate with AI" and "Improve with AI". They are shown for review; nothing is
+// saved until the rep clicks Save (a new preset) or Accept (the changes to an open preset).
+let presetDraft = null;      // { mode: 'new' | 'improve', kind, baseId, preset }
+let genRequest = null;       // the last generate request, so a question re-runs it with the answers
+let improveText = '';        // the "what to change" box, kept across the re-render
+let genError = '';           // a Generate failure, kept so the re-render still shows it
+
+// The prospect's own words, and the call they were said on ("Falcon Machine closing · Dec 1").
+const quoteFrom = (name) => String(name || '').replace(/\s*\((\d{4})-(\d{2})-(\d{2})\)$/, (m, y, mo, d) => ` · ${new Date(`${y}-${mo}-${d}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' })}`);
+function draftQuote(q) {
+  return q ? h('figure', { class: 'gen-quote' }, h('blockquote', {}, `“${q.quote}”`), h('figcaption', {}, quoteFrom(q.call))) : null;
+}
+function draftWarnings(list) {
+  return (list || []).length ? h('div', { class: 'gen-warn' }, ...list.map((w) => h('div', {}, w))) : null;
+}
+// The calls the draft was written from, numbered the way its reasons refer to them ("call 2").
+function callsRead(calls) {
+  const n = (calls || []).length;
+  if (!n) return h('p', { class: 'gen-none' }, 'No calls were read. This is written from the description and the playbook only');
+  return h('div', { class: 'gen-calls' },
+    h('div', { class: 'gen-k' }, `${n} call${n === 1 ? '' : 's'} read`),
+    h('ol', { class: 'gen-call-list' }, calls.map((c) => h('li', {},
+      h('span', { class: 'gen-call-t', title: c.title }, c.title),
+      c.outcome === 'won' || c.outcome === 'lost' ? h('span', { class: `gen-out gen-${c.outcome}` }, c.outcome === 'won' ? 'Won' : 'Lost') : null))));
+}
+// Label and value rows under an item (Why, Counts when, Listens for, Say). Empty rows are left out.
+function genDefs(pairs) {
+  const rows = pairs.filter(([, v]) => (Array.isArray(v) ? v.length : v));
+  return rows.length ? h('dl', { class: 'gen-defs' }, rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null;
+}
+const genPhrases = (phrases) => (phrases || []).map((ph) => h('span', { class: 'gen-ph' }, ph));
+const genSay = (lines) => (lines || []).map((r) => h('p', { class: 'gen-say' }, r));
+const genHead = (kicker, title, sub) => h('div', { class: 'gen-head' }, h('div', { class: 'gen-k' }, kicker), h('h2', { class: 'gen-title' }, title), sub ? h('p', { class: 'gen-sub' }, sub) : null);
+const genPart = (title, n) => h('div', { class: 'gen-part' }, h('h3', {}, title), h('span', { class: 'gen-count' }, String(n)));
+
+// Questions when the description is too thin: answer boxes, then Generate runs again with the answers.
+function questionsPanel(qs, run) {
+  const boxes = qs.map(() => h('textarea', { rows: 2 }));
+  return h('div', { class: 'panel gen-draft' },
+    genHead('Before it is written', 'A few questions first', 'The description is too thin to write a good preset. Answer what you can; short answers are fine.'),
+    ...qs.map((q, i) => field(q, boxes[i])),
+    h('div', { class: 'gen-actions' }, h('button', { class: 'btn primary', onclick: () => run(qs.map((q, i) => `${q}\n${boxes[i].value.trim()}`).join('\n')) }, 'Generate')));
+}
+
+// The preview of a new preset: every beat with why and evidence, every objection with how often it came up.
+function previewPanel(d, save, discard) {
+  const g = d.preset;
+  const actions = h('div', { class: 'gen-actions' }, h('button', { class: 'btn primary', onclick: save }, 'Save preset'), h('button', { class: 'btn', onclick: discard }, 'Discard'));
+  if (d.kind === 'notes') return h('div', { class: 'panel gen-draft' }, genHead('Preview', g.name, g.description),
+    h('ol', { class: 'gen-sections' }, (g.sections || []).map((x) => h('li', {}, x))), actions);
+  const n = (g.calls || []).length;
+  return h('div', { class: 'panel gen-draft' },
+    genHead('Preview', g.name, g.description),
+    callsRead(g.calls),
+    draftWarnings(g.warnings),
+    genPart('Checklist', g.checklist.length),
+    g.checklist.map((b, i) => h('div', { class: 'gen-item' },
+      h('span', { class: 'gen-n' }, String(i + 1)),
+      h('div', { class: 'gen-main' }, h('b', { class: 'gen-t' }, b.label),
+        genDefs([['Counts when', b.counts], ['Listens for', genPhrases(b.phrases)], ['Why', b.why]]), draftQuote(b.evidence)))),
+    genPart('Objections', g.objections.length),
+    g.objections.map((o) => h('div', { class: 'gen-item gen-obj' },
+      h('div', { class: 'gen-main' },
+        h('div', { class: 'gen-t-row' }, h('b', { class: 'gen-t' }, o.title), h('span', { class: 'gen-seen' }, n ? `Heard on ${o.seen} of ${n} call${n === 1 ? '' : 's'}` : 'Not checked against calls')),
+        genDefs([['When', o.trigger], ['Say', genSay(o.response)], ['Careful', o.caveat], ['Why', o.why]]), draftQuote(o.quote)))),
+    actions);
+}
+
+// The diff for "Improve with AI": each change with its reason. Nothing is written until Accept.
+const DIFF_LABEL = { add: 'Added', remove: 'Removed', reword: 'Reworded', reorder: 'Moved' };
+function diffPanel(d, accept, discard, was = {}) {
+  const g = d.preset;
+  if (d.kind === 'notes') return h('div', { class: 'panel gen-draft' }, genHead('Proposed sections', was.name || g.name, 'Nothing changes until you accept'),
+    h('ol', { class: 'gen-sections' }, (g.sections || []).map((x) => h('li', {}, x))),
+    h('div', { class: 'gen-actions' }, h('button', { class: 'btn primary', onclick: accept }, 'Accept'), h('button', { class: 'btn', onclick: discard }, 'Discard')));
+  const changes = g.changes || [];
+  // The new wording under each added or reworded item, and what it said before.
+  const oldB = new Map((was.checklist || []).map((b) => [b.id, b]));
+  const oldO = new Map((was.objections || []).map((o) => [o.id, o]));
+  const detail = (c) => {
+    const why = ['Why', c.why || 'No reason given'];
+    if (c.type !== 'add' && c.type !== 'reword') return genDefs([why]);
+    if (c.kind === 'beats') {
+      const b = (g.checklist || []).find((x) => x.id === c.id); const o = oldB.get(c.id);
+      if (!b) return genDefs([why]);
+      return [genDefs([['Was', o && o.label !== b.label ? h('s', { class: 'gen-was' }, o.label) : null], why, ['Counts when', b.counts], ['Listens for', genPhrases(b.phrases)]]), draftQuote(b.evidence)];
+    }
+    const o = (g.objections || []).find((x) => x.id === c.id); const w = oldO.get(c.id);
+    if (!o) return genDefs([why]);
+    return [genDefs([['Was', w && w.title !== o.title ? h('s', { class: 'gen-was' }, w.title) : null], why, ['Say', genSay(o.response)]]), draftQuote(o.quote)];
+  };
+  // Every change has a tick box: an unticked one is left as it was when the rest are accepted.
+  const skip = d.skip || (d.skip = new Set());
+  const acceptBtn = h('button', { class: 'btn primary', onclick: accept }, 'Accept changes');
+  const rows = changes.map((c) => {
+    const box = h('input', { type: 'checkbox', class: 'diff-pick', title: 'Untick to leave this one as it is', 'aria-label': `Accept: ${c.label}` });
+    box.addEventListener('change', () => { if (box.checked) skip.delete(changeKey(c)); else skip.add(changeKey(c)); sync(); });
+    const row = h('div', { class: `diff-row diff-${c.type}` }, box,
+      h('span', { class: 'diff-tag' }, DIFF_LABEL[c.type] || c.type),
+      h('div', { class: 'gen-main' }, h('b', { class: 'gen-t' }, c.label), detail(c)));
+    return { c, box, row };
+  });
+  const sync = () => {
+    const on = changes.filter((c) => !skip.has(changeKey(c))).length;
+    acceptBtn.disabled = !on;
+    acceptBtn.textContent = on === changes.length ? 'Accept changes' : `Accept ${on} of ${changes.length} changes`;
+    rows.forEach(({ c, box, row }) => { const off = skip.has(changeKey(c)); box.checked = !off; row.classList.toggle('diff-off', off); });
+  };
+  sync();
+  const count = `${changes.length} proposed change${changes.length === 1 ? '' : 's'}`;
+  return h('div', { class: 'panel gen-draft' },
+    genHead('Improve with AI', changes.length ? count : 'Nothing needs to change', changes.length ? 'Nothing changes until you accept. Untick a change to leave that one as it is.' : 'The calls and the playbook give no reason to change this preset.'),
+    callsRead(g.calls),
+    draftWarnings(g.warnings),
+    rows.map((r) => r.row),
+    h('div', { class: 'gen-actions' }, changes.length ? acceptBtn : null, h('button', { class: 'btn', onclick: discard }, changes.length ? 'Discard' : 'Close')));
+}
+
+// One key per change in the list. Moved beats share a key: their order is taken or left as a whole.
+const changeKey = (c) => (c.type === 'reorder' ? `${c.kind}:reorder` : `${c.kind}:${c.type}:${c.id}`);
+
+// The items to save when some changes are unticked. An unticked change stays as it was: a reworded
+// item keeps its old wording, an added one is left out, a removed one goes back after the item it
+// used to follow, and moved beats keep their old order.
+function pickedItems(olds, news, kind, skip) {
+  const oldBy = new Map(olds.map((x) => [x.id, x]));
+  const list = news.filter((n) => oldBy.has(n.id) || !skip.has(`${kind}:add:${n.id}`))
+    .map((n) => (oldBy.has(n.id) && skip.has(`${kind}:reword:${n.id}`) ? oldBy.get(n.id) : n));
+  olds.forEach((o, i) => {
+    if (list.some((x) => x.id === o.id) || !skip.has(`${kind}:remove:${o.id}`)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0 && !at; j--) { const k = list.findIndex((x) => x.id === olds[j].id); if (k >= 0) at = k + 1; }
+    list.splice(at, 0, o);
+  });
+  if (skip.has(`${kind}:reorder`)) {
+    const byId = new Map(list.map((x) => [x.id, x]));
+    const slots = list.map((x, i) => (oldBy.has(x.id) ? i : -1)).filter((i) => i >= 0);
+    olds.filter((o) => byId.has(o.id)).forEach((o, n) => { list[slots[n]] = byId.get(o.id); });
+  }
+  return list;
+}
+
 // Teammates can read the presets; only the admin edits them.
 async function renderPresets() {
   const locked = !!viewer() && viewer().role === 'member';
@@ -717,6 +859,8 @@ async function renderPresetsInner() {
   const settings = await call('settings:get');
   if (!fresh()) return;
   if (presetEditing !== '__ai' && (!presetEditing || !presets.some((p) => p.id === presetEditing))) presetEditing = presets[0]?.id;
+  if (presetDraft && (presetDraft.mode === 'new' ? presetEditing !== '__ai' : presetDraft.baseId !== presetEditing)) presetDraft = null;
+  if (presetEditing !== '__ai') genError = '';
   const p = presets.find((x) => x.id === presetEditing);
   const savedLabel = h('span', { class: 'saved' });
 
@@ -745,67 +889,87 @@ async function renderPresetsInner() {
       presets.push(np); presetEditing = np.id; await call('presets:save', presets); renderPresets();
     } }, '+ New preset'));
 
-  // Turn whatever the AI returns into a preset with ids.
-  const fromAi = (g, kind, keepId) => {
-    const base = { id: keepId || uniqueId(g.name || 'ai-preset', presets), name: g.name || 'New preset', description: g.description || '' };
-    if (kind === 'notes') return { ...base, kind: 'notes', sections: g.sections || [], checklist: [], objections: [] };
-    const items = [];
-    for (const it of g.checklist || []) items.push({ id: uniqueId(it.label, items), label: it.label, counts: it.counts, phrases: it.phrases || [] });
-    const objs = [];
-    for (const o of g.objections || []) objs.push({ id: uniqueId(o.title, objs), title: o.title, trigger: o.trigger, phrases: o.phrases || [], caveat: o.caveat || '', response: o.response || [], links: [] });
-    return { ...base, checklist: items, objections: objs };
-  };
-
   if (presetEditing === '__ai') {
     const kind = h('select', { class: 'input', style: 'width:auto' }, h('option', { value: 'coach' }, 'Coaching preset (checklist + objections)'), h('option', { value: 'notes' }, 'Note-taking template'));
-    const desc = h('textarea', { rows: 3, placeholder: 'e.g. Closing call for a manufacturer owner who already took a discovery call. Sell held meetings vs hiring an SDR, get the decision on the call.' });
-    const script = h('textarea', { rows: 5, placeholder: 'Optional: paste a script, call notes, or a playbook section to build it from.' });
-    const learn = h('input', { type: 'checkbox', checked: true });
-    const err = h('div', { class: 'form-error' });
-    const go1 = h('button', { class: 'btn primary', onclick: async () => {
-      err.textContent = '';
-      if (!desc.value.trim() && !script.value.trim()) { err.textContent = 'Describe the call, or paste a script to build from.'; return; }
-      go1.disabled = true; go1.textContent = 'Writing… (about 30 seconds)';
-      const r = await call('presets:generate', { kind: kind.value, description: desc.value, script: script.value, fromCalls: learn.checked && kind.value === 'coach' });
+    const prev = genRequest || {};
+    kind.value = prev.kind || 'coach';
+    const desc = h('textarea', { rows: 3, placeholder: 'e.g. Closing call for a manufacturer owner who already took a discovery call. Sell held meetings vs hiring an SDR, get the decision on the call.', value: prev.description || '' });
+    const script = h('textarea', { rows: 5, placeholder: 'Optional: a script, call notes or a playbook section', value: prev.script || '' });
+    const learn = h('input', { type: 'checkbox', checked: prev.fromCalls !== false });
+    const err = h('div', { class: 'form-error' }, genError);
+    const go1 = h('button', { class: 'btn primary', onclick: () => run({ kind: kind.value, description: desc.value.trim(), script: script.value, fromCalls: learn.checked && kind.value === 'coach' }) }, 'Generate');
+    // Generate (or run again with the answers to the questions). The draft is shown, not saved.
+    // Errors are kept in genError: the page is rebuilt after a failure, and the message must survive that.
+    async function run(req) {
+      genRequest = req; genError = ''; presetDraft = null;
+      if (!req.description && !req.script.trim()) { genError = 'Describe the call, or paste a script to build from.'; return renderPresets(); }
+      go1.disabled = true; go1.textContent = 'Writing… (about a minute)';
+      const r = await call('presets:generate', req);
       go1.disabled = false; go1.textContent = 'Generate';
-      if (!r.ok) { err.textContent = r.error; return; }
-      const np = fromAi(r.preset, kind.value);
-      presets.push(np); presetEditing = np.id;
+      if (!r.ok) { genError = r.error; return renderPresets(); }
+      presetDraft = { mode: 'new', kind: req.kind, preset: r.preset };
+      renderPresets();
+    }
+    const saveNew = async () => {
+      const g = presetDraft.preset;
+      const base = { id: uniqueId(g.name || 'ai-preset', presets), name: g.name, description: g.description || '' };
+      const np = presetDraft.kind === 'notes'
+        ? { ...base, kind: 'notes', sections: g.sections || [], checklist: [], objections: [] }
+        : { ...base, checklist: g.checklist.map(({ id, label, counts, phrases }) => ({ id, label, counts, phrases })), objections: g.objections.map(({ id, title, trigger, phrases, caveat, response }) => ({ id, title, trigger, phrases, caveat, response, links: [] })) };
+      presets.push(np); presetEditing = np.id; presetDraft = null;
       await call('presets:save', presets); presetsChanged(); renderPresets();
-    } }, 'Generate');
+    };
+    const discardNew = () => { presetDraft = null; renderPresets(); };
+    const draft = presetDraft && presetDraft.mode === 'new' ? presetDraft : null;
+    const draftView = !draft ? null
+      : (draft.preset.questions || []).length && !(draft.preset.checklist || []).length
+        ? questionsPanel(draft.preset.questions, (answers) => run({ ...genRequest, description: `${genRequest.description}\n\nAnswers to your questions:\n${answers}` }))
+        : previewPanel(draft, saveNew, discardNew);
     $view.replaceChildren(
       h('h1', { class: 'page' }, 'Presets'),
-      h('p', { class: 'sub' }, 'Describe a kind of call and Claude writes the preset using our profile, the closing playbook and, if you like, what actually came up on our recent calls.'),
+      h('p', { class: 'sub' }, 'Describe a kind of call and Claude writes the preset using our profile, the closing playbook and, if you like, what actually came up on our recent calls. You review it before anything is saved.'),
       h('div', { class: 'presets-layout' }, tabs, h('div', {}, h('div', { class: 'panel' },
         field('Make a', kind),
         field('What kind of call is it?', desc),
-        field('Build it from (optional)', script),
-        h('label', { class: 'toggle' }, learn, h('span', { class: 'tx' }, h('b', {}, 'Learn from our recent calls'), h('span', {}, 'Reads the notes of our latest prospect calls so the objections match what people really say.'))),
+        field('Build it from', script),
+        h('label', { class: 'toggle' }, learn, h('span', { class: 'tx' }, h('b', {}, 'Learn from our recent calls'), h('span', {}, 'Reads the transcripts of our recent sales calls, won and lost, so the objections match what prospects really say.'))),
         err,
-        h('div', { class: 'row', style: 'margin:8px 0 14px' }, go1)))));
+        h('div', { class: 'gen-go' }, go1)),
+      draftView)));
     return;
   }
 
   if (!p) { $view.replaceChildren(h('h1', { class: 'page' }, 'Presets'), tabs); return; }
 
-  // Improve the open preset with AI.
-  const improveInput = h('input', { type: 'text', class: 'input', placeholder: 'e.g. add an objection for "we tried an agency before", make the beats shorter' });
+  // Improve the open preset with AI: the proposed changes are shown; Accept writes them.
+  const improveInput = h('input', { type: 'text', class: 'input', value: improveText, oninput: (e) => { improveText = e.target.value; }, placeholder: 'e.g. add an objection for "we tried an agency before", make the beats shorter' });
   const improveErr = h('div', { class: 'form-error' });
   const improveBtn = h('button', { class: 'btn', onclick: async () => {
     improveErr.textContent = '';
-    improveBtn.disabled = true; improveBtn.textContent = 'Rewriting…';
-    const kind = p.kind === 'notes' ? 'notes' : 'coach';
-    const existing = kind === 'notes' ? { name: p.name, description: p.description, sections: p.sections } : { name: p.name, description: p.description, checklist: p.checklist.map(({ label, counts, phrases }) => ({ label, counts, phrases })), objections: (p.objections || []).map(({ title, trigger, phrases, caveat, response }) => ({ title, trigger, phrases, caveat, response })) };
-    const r = await call('presets:generate', { kind, existing, instructions: improveInput.value || 'Tighten it up and make it work better on a live call.', fromCalls: false });
+    improveBtn.disabled = true; improveBtn.textContent = 'Reading our calls… (about a minute)';
+    const r = await call('presets:generate', { kind: p.kind === 'notes' ? 'notes' : 'coach', existing: JSON.parse(JSON.stringify(p)), instructions: improveText.trim() || 'Nothing specific. Change only what our recent calls or the playbook give a clear reason to change, and leave everything else exactly as it is.', fromCalls: p.kind !== 'notes' });
     improveBtn.disabled = false; improveBtn.textContent = 'Improve with AI';
     if (!r.ok) { improveErr.textContent = r.error; return; }
-    const links = new Map((p.objections || []).map((o) => [o.title, o.links || []]));
-    const np = fromAi(r.preset, kind, p.id);
-    for (const o of np.objections) o.links = links.get(o.title) || [];
-    presets[presets.indexOf(p)] = np;
-    await call('presets:save', presets); presetsChanged(); renderPresets();
+    presetDraft = { mode: 'improve', kind: p.kind === 'notes' ? 'notes' : 'coach', baseId: p.id, preset: r.preset };
+    renderPresets();
   } }, 'Improve with AI');
   const improveRow = h('div', { class: 'improve' }, h('span', { html: ICON.pen, style: 'display:inline-grid;width:16px;height:16px;color:var(--text-3)' }), improveInput, improveBtn);
+  // Accept: keep the preset's name, description and settings; change only the beats and objections the diff lists and the person left ticked.
+  const acceptImprove = async () => {
+    const g = presetDraft.preset;
+    const skip = presetDraft.skip || new Set();
+    const bBy = new Map((p.checklist || []).map((b) => [b.id, b]));
+    const oBy = new Map((p.objections || []).map((o) => [o.id, o]));
+    const np = presetDraft.kind === 'notes'
+      ? { ...p, sections: g.sections || [] }
+      : { ...p,
+        checklist: pickedItems(p.checklist || [], g.checklist, 'beats', skip).map((b) => ({ ...(bBy.get(b.id) || {}), id: b.id, label: b.label, counts: b.counts, phrases: b.phrases })),
+        objections: pickedItems(p.objections || [], g.objections, 'objections', skip).map((o) => ({ ...(oBy.get(o.id) || { links: [] }), id: o.id, title: o.title, trigger: o.trigger, phrases: o.phrases, caveat: o.caveat, response: o.response })) };
+    presets[presets.indexOf(p)] = np; presetDraft = null;
+    await call('presets:save', presets); presetsChanged(); renderPresets();
+  };
+  const discardImprove = () => { presetDraft = null; renderPresets(); };
+  const improveDraft = presetDraft && presetDraft.mode === 'improve' && presetDraft.baseId === p.id ? diffPanel(presetDraft, acceptImprove, discardImprove, p) : null;
 
   const move = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; touch(); renderPresets(); };
 
@@ -892,7 +1056,7 @@ async function renderPresetsInner() {
             presets.splice(presets.indexOf(p), 1); await call('presets:save', presets); presetEditing = null; renderPresets();
           } }, 'Delete') : null)),
       tryPanel,
-      improveRow, improveErr,
+      improveRow, improveErr, improveDraft,
       p.kind === 'notes' ? h('div', {},
         h('div', { class: 'section-head' }, h('h2', {}, 'Note sections')),
         h('div', { class: 'panel' }, field('Sections, one per line', h('textarea', { rows: 7, value: (p.sections || []).join('\n'), oninput: (e) => { p.sections = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean); touch(); } }), 'The notes after the meeting use these as headings, in this order.'))) : null,

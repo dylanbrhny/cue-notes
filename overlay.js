@@ -333,8 +333,13 @@ function briefStrip(b, cb = null, prepping = false) {
   const crm = cb ? [
     ...(cb.lines || []).map((l) => ['', l]),
     ...(x.facts || []).filter((f) => f.k === 'Sells' || f.k === 'Project value').map((f) => ['', `${f.k === 'Sells' ? 'Sells' : 'One project'}: ${estOf(f)}`]),
+    x.decider?.v ? ['', `Decides: ${x.decider.v}`] : null,
+    ...(x.call?.lines || []).map((l) => ['', `On the call: ${l}`]),
+    ...(x.call?.quotes || []).map((q) => ['', `They said: “${q}”`]),
     ...(x.history || []).map((l) => ['', `Before: ${l}`]),
     ...(x.watch || []).map((l) => ['heads', l]),
+    ...(x.ask || []).map((q) => ['', `Ask: ${q}`]),
+    x.math ? ['', `The math: ${x.math}`] : null,
     x.opener ? ['', `Open with: ${x.opener}`] : null,
   ].filter(Boolean) : [];
   const fitted = b ? [...b.lines.map((l) => ['', l]), ...b.headsUp.map((l) => ['heads', l])] : [];

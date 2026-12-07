@@ -398,7 +398,46 @@ async function keysPanel(s, keyInput, save, out) {
     field('Model', h('select', { onchange: async (e) => { const r = await call('keys:saveTeam', { model: e.target.value }); status.textContent = r.ok ? 'Saved for the whole team' : r.error; } },
       Object.entries(info.models || {}).map(([id, m]) => h('option', { value: id, selected: id === k.model }, m.label))),
       'Opus judges best. Sonnet is faster at half the price. Haiku is fastest and far cheaper; try it if cues feel slow.'),
-    testRow);
+    testRow,
+    WEB ? null : dialerKey(keyInput),
+    WEB ? null : deckMaker(s, keyInput, saveSetting));
+}
+
+// The dialer's key, kept on this computer only (the one that writes the pre-call briefs).
+// With it, each brief also reads our caller's phone call with the prospect. Cue only reads.
+function dialerKey(keyInput) {
+  const out = h('span', { class: 'saved' });
+  const check = h('button', { class: 'btn', onclick: async () => {
+    check.disabled = true; out.textContent = 'Checking…';
+    const r = await call('callcloud:check');
+    check.disabled = false;
+    out.textContent = r.ok ? `Connected${r.workspace ? ` to ${r.workspace}` : ''}. Briefs will include the setter’s call from the next run.` : r.error;
+  } }, 'Check');
+  return h('div', { style: 'margin-top:18px;padding-top:14px;border-top:1px solid var(--line)' },
+    h('h3', { style: 'margin:0 0 4px' }, 'Dialer (this computer)'),
+    field('CallCloud API key', keyInput('callcloudKey', 'ccp_…'),
+      'Lets each pre-call brief read our caller’s phone call with the prospect: what they said, who decides, their own words. Make a key in CallCloud under Settings, Developers, New key, and paste it here. Cue only reads calls; it never changes anything in CallCloud.'),
+    h('div', { class: 'row' }, check, out));
+}
+
+// The deck maker's address and key, kept on this computer only (the one that writes the
+// briefs). With them, each brief links to a copy of the deck with the prospect's name on it.
+function deckMaker(s, keyInput, saveSetting) {
+  const out = h('span', { class: 'saved' });
+  const check = h('button', { class: 'btn', onclick: async () => {
+    check.disabled = true; out.textContent = 'Checking…';
+    const r = await call('deck:check');
+    check.disabled = false;
+    out.textContent = r.ok ? `Connected${r.master ? `: it copies “${r.master}”` : ''}. Briefs get a Deck button from the next run.` : r.error;
+  } }, 'Check');
+  const address = h('input', { type: 'text', value: s.deckMakerUrl || '', placeholder: 'https://script.google.com/macros/s/…/exec', autocomplete: 'off', spellcheck: 'false',
+    onchange: (e) => saveSetting({ deckMakerUrl: e.target.value.trim() }) });
+  return h('div', { style: 'margin-top:18px;padding-top:14px;border-top:1px solid var(--line)' },
+    h('h3', { style: 'margin:0 0 4px' }, 'Deck maker (this computer)'),
+    field('Web app address', address,
+      'Makes a copy of the pay-per-meeting deck for each prospect, with their name on the cover, and puts the link in their brief. It is a small Google script you deploy once; this is the address Google gives it.'),
+    field('Key', keyInput('deckMakerKey', 'shown when you run setUp'), 'The key the script shows when you run setUp. Cue sends it with every request, and only to that address.'),
+    h('div', { class: 'row' }, check, out));
 }
 
 // Admin: who's on the team, and the PIN.
