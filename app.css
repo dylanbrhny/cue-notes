@@ -156,6 +156,20 @@ details.transcript[open] summary::before { content: '▾ '; }
 .preset-tab:hover { background: var(--bg-hover); }
 .preset-tab.on { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
 .preset-tab small { display: block; font-weight: 400; color: var(--text-3); font-size: 11.5px; }
+/* Kept copies of presets: the "Deleted" entry under the list, and the plain rows that bring one back. */
+.preset-tab.deleted-tab { margin-top: 10px; font-size: 12.5px; color: var(--text-3); }
+.preset-tab.deleted-tab.on { color: var(--text); }
+.kept-list { max-width: 640px; }
+.kept-head { font-size: 12px; font-weight: 600; color: var(--text-3); margin: 6px 0 2px; }
+.panel .kept-list { max-width: none; margin-bottom: 8px; }
+.panel .kept-list:empty, .kept-err:empty { display: none; }
+.kept-err { margin: 6px 0 8px; }
+.kept-row { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text-2); }
+.kept-row:last-child { border-bottom: 0; }
+.kept-what { flex: 1; min-width: 0; }
+.kept-what b { display: block; font-weight: 600; color: var(--text); }
+.kept-what small { display: block; font-size: 12.5px; color: var(--text-3); margin-top: 2px; }
+.kept-none { color: var(--text-3); font-size: 13px; margin: 8px 0; }
 .editor-block { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 12px 12px 2px; margin-bottom: 10px; }
 .editor-block .bar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .editor-block .bar .n { font-size: 11.5px; color: var(--text-3); flex: 1; font-weight: 600; }

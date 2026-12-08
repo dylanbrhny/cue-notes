@@ -724,6 +724,27 @@ async function renderCall(id) {
 
 let presetEditing = null;
 
+// Earlier copies of presets. The team database keeps a preset as it was each time one is deleted
+// or changed; the admin can bring one back. Loaded in the background so the page never waits on
+// it: null until it arrives, and for a teammate or a Cue that is not signed in.
+let presetHistory = null;
+let presetHistoryAt = 0;         // when it was last asked for; 0 asks again on the next draw
+let presetHistoryWho = '';       // whose list it is, so the next person to sign in never sees it
+let presetHistoryPaint = null;   // fills the open page's "Deleted" entry and "Earlier versions" list
+let versionsFor = null;          // the preset whose "Earlier versions" list is open
+let presetSaveNow = null;        // lets the open page's delayed save land before the list is read again
+async function loadPresetHistory(force) {
+  if (!force && Date.now() - presetHistoryAt < 20000) return;
+  presetHistoryAt = Date.now();
+  const who = presetHistoryWho;
+  const rows = await call('presets:history').catch(() => null);
+  if (who !== presetHistoryWho) return;
+  presetHistory = Array.isArray(rows) ? rows : null;
+  if (presetHistoryPaint) presetHistoryPaint();
+}
+// "today at 2:14 PM", "Mon, Dec 7 at 11:02 PM"
+const keptWhen = (ts) => { const d = dayLabel(ts); return `${/^(Today|Yesterday)$/.test(d) ? d.toLowerCase() : d} at ${timeOf(ts)}`; };
+
 // Drafts from "Generate with AI" and "Improve with AI". They are shown for review; nothing is
 // saved until the rep clicks Save (a new preset) or Accept (the changes to an open preset).
 let presetDraft = null;      // { mode: 'new' | 'improve', kind, baseId, preset }
@@ -935,7 +956,9 @@ function pickedItems(olds, news, kind, skip) {
 // Teammates can read the presets; only the admin edits them.
 async function renderPresets() {
   const locked = !!viewer() && viewer().role === 'member';
-  if (locked && presetEditing === '__ai') presetEditing = null;
+  if (locked && (presetEditing === '__ai' || presetEditing === '__deleted')) presetEditing = null;
+  const who = locked ? 'member' : `${(viewer() && viewer().id) || ''}`;
+  if (who !== presetHistoryWho) { presetHistoryWho = who; presetHistory = null; presetHistoryAt = 0; }
   const fresh = pageTicket();
   await renderPresetsInner();
   if (!locked || !fresh()) return;
@@ -947,22 +970,69 @@ async function renderPresets() {
 
 async function renderPresetsInner() {
   const fresh = pageTicket();
+  if (presetSaveNow) await presetSaveNow();
   const presets = presetsCache = await call('presets:get');
   const settings = await call('settings:get');
   if (!fresh()) return;
-  if (presetEditing !== '__ai' && (!presetEditing || !presets.some((p) => p.id === presetEditing))) presetEditing = presets[0]?.id;
+  if (presetEditing !== '__ai' && presetEditing !== '__deleted' && (!presetEditing || !presets.some((p) => p.id === presetEditing))) presetEditing = presets[0]?.id;
   if (presetDraft && (presetDraft.mode === 'new' ? presetEditing !== '__ai' : presetDraft.baseId !== presetEditing)) presetDraft = null;
   if (presetEditing !== '__ai') genError = '';
   const p = presets.find((x) => x.id === presetEditing);
   const savedLabel = h('span', { class: 'saved' });
 
-  const persist = debounce(async () => {
-    await call('presets:save', presets);
-    presetsChanged();
-    savedLabel.textContent = 'Saved';
-    setTimeout(() => { savedLabel.textContent = ''; }, 1500);
+  let saving = Promise.resolve();
+  const persist = debounce(() => {
+    saving = (async () => {
+      await call('presets:save', presets);
+      presetsChanged();
+      savedLabel.textContent = 'Saved';
+      setTimeout(() => { savedLabel.textContent = ''; }, 1500);
+    })().catch(() => {});
   }, 450);
+  presetSaveNow = () => { persist.flush(); return Promise.race([saving, new Promise((r) => setTimeout(r, 4000))]); };   // never holds the page for a save that is stuck offline
   const touch = () => { savedLabel.textContent = 'Saving…'; persist(); };
+
+  // Kept copies (see presetHistory). A preset that is gone from the list shows under "Deleted"
+  // with its newest copy; one that is still here lists its copies under "Earlier versions".
+  const goneRows = () => { const live = new Set(presets.map((x) => x.id)); const seen = new Set(); return (presetHistory || []).filter((r) => !live.has(r.presetId) && !seen.has(r.presetId) && seen.add(r.presetId)); };
+  const keptErr = h('div', { class: 'form-error kept-err' });
+  const bringBack = async (r, ask, btn) => {
+    if (!confirm(ask)) return;
+    btn.disabled = true; keptErr.textContent = '';
+    await presetSaveNow();     // a half-typed edit lands first, so it is never written over the copy
+    const res = await call('presets:restore', r.id).catch((e) => ({ ok: false, error: String(e.message || e) }));
+    if (!res || !res.ok) { btn.disabled = false; keptErr.textContent = (res && res.error) || 'Cue could not bring it back. Try again.'; return; }
+    presetsChanged();
+    presetEditing = r.presetId; versionsFor = null; presetHistoryAt = 0;
+    renderPresets();
+  };
+  const keptRow = (r, text, action, ask) => h('div', { class: 'kept-row' },
+    h('div', { class: 'kept-what' }, text),
+    h('button', { class: 'btn', onclick: (e) => bringBack(r, ask, e.currentTarget) }, action));
+  const deletedTab = h('button', { class: `preset-tab deleted-tab ${presetEditing === '__deleted' ? 'on' : ''}`, onclick: () => { presetEditing = '__deleted'; renderPresets(); } });
+  const deletedList = h('div', { class: 'kept-list' });
+  const versionsLink = h('button', { class: 'btn', onclick: () => { versionsFor = versionsFor === presetEditing ? null : presetEditing; paintKept(); if (versionsFor) loadPresetHistory(true); } }, 'Earlier versions');
+  const versionsList = h('div', { class: 'kept-list' });
+  const paintKept = () => {
+    const gone = goneRows();
+    deletedTab.hidden = !gone.length && presetEditing !== '__deleted';
+    deletedTab.textContent = `Deleted (${gone.length})`;
+    deletedList.replaceChildren(...(gone.length
+      ? gone.map((r) => keptRow(r, [h('b', {}, r.name || 'Untitled preset'), h('small', {}, `${r.kind === 'deleted' ? 'Deleted' : 'Last kept'} ${keptWhen(r.at)}${r.by ? ` by ${r.by}` : ''}`)], 'Bring back',
+        `Bring back the preset "${r.name || 'Untitled preset'}"? It returns to the list as it was.`))
+      : [h('p', { class: 'kept-none' }, presetHistory ? 'Nothing here. A preset that gets deleted is kept here, so it can be brought back.' : 'Loading…')]));
+    versionsLink.hidden = !presetHistory;
+    const mine = (presetHistory || []).filter((r) => r.presetId === presetEditing);
+    versionsList.replaceChildren(...(versionsFor !== presetEditing || !presetHistory ? [] : [
+      h('div', { class: 'kept-head' }, 'Earlier versions of this preset'),
+      mine.length ? null : h('p', { class: 'kept-none' }, 'None yet. Cue keeps a copy each time this preset is changed.'),
+      ...mine.map((r) => keptRow(r, [h('b', {}, r.name || 'Untitled preset'), h('small', {}, `In use until ${keptWhen(r.at)}, then ${r.kind === 'deleted' ? 'deleted' : 'changed'}${r.by ? ` by ${r.by}` : ''}`)], 'Restore',
+        `Put this preset back to how it was until ${keptWhen(r.at)}? The version you have now is kept under Earlier versions, so you can switch back.`)),
+    ]));
+  };
+  presetHistoryPaint = paintKept;
+  paintKept();
+  loadPresetHistory();
 
   const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';
   const uniqueId = (base, list) => { let id = slug(base); let n = 2; while (list.some((x) => x.id === id)) id = `${slug(base)}-${n++}`; return id; };
@@ -979,7 +1049,16 @@ async function renderPresetsInner() {
     h('button', { class: 'preset-tab', onclick: async () => {
       const np = { id: uniqueId('new-preset', presets), name: 'New preset', description: '', checklist: [], objections: [] };
       presets.push(np); presetEditing = np.id; await call('presets:save', presets); renderPresets();
-    } }, '+ New preset'));
+    } }, '+ New preset'),
+    deletedTab);
+
+  if (presetEditing === '__deleted') {
+    $view.replaceChildren(
+      h('h1', { class: 'page' }, 'Presets'),
+      h('p', { class: 'sub' }, 'Deleted presets are kept. Bring one back and it returns to the list as it was.'),
+      h('div', { class: 'presets-layout' }, tabs, h('div', {}, deletedList, keptErr)));
+    return;
+  }
 
   if (presetEditing === '__ai') {
     const kind = h('select', { class: 'input', style: 'width:auto' }, h('option', { value: 'coach' }, 'Coaching preset (checklist + objections)'), h('option', { value: 'notes' }, 'Note-taking template'));
@@ -1154,9 +1233,13 @@ async function renderPresetsInner() {
             presets.push(copy); presetEditing = copy.id; await call('presets:save', presets); renderPresets();
           } }, 'Duplicate'),
           presets.length > 1 ? h('button', { class: 'btn danger', onclick: async () => {
-            if (!confirm(`Delete the preset "${p.name}"?`)) return;
-            presets.splice(presets.indexOf(p), 1); await call('presets:save', presets); presetEditing = null; renderPresets();
-          } }, 'Delete') : null)),
+            // An empty preset (nothing in it yet) is not kept, so it gets the plain question.
+            const kept = presetHistory && ((p.checklist || []).length || (p.objections || []).length || (p.sections || []).length || String(p.description || '').trim());
+            if (!confirm(kept ? `Delete the preset "${p.name}"? It is kept under Deleted, so you can bring it back.` : `Delete the preset "${p.name}"?`)) return;
+            presets.splice(presets.indexOf(p), 1); await call('presets:save', presets); presetEditing = null; presetHistoryAt = 0; renderPresets();
+          } }, 'Delete') : null,
+          versionsLink),
+        versionsList, keptErr),
       tryPanel,
       improveRow, improveErr, improveDraft,
       p.kind === 'notes' ? h('div', {},
@@ -1170,8 +1253,8 @@ async function renderPresetsInner() {
       p.kind === 'notes' ? null : h('button', { class: 'btn', style: 'margin:2px 0 24px', onclick: () => { p.objections = p.objections || []; p.objections.push({ id: uniqueId('objection', p.objections), title: '', trigger: '', phrases: [], caveat: '', response: [], links: [] }); touch(); renderPresets(); } }, '+ Add an objection'),
       advanced,
       h('div', { class: 'row' }, h('button', { class: 'link-btn danger', onclick: async () => {
-        if (!confirm('Replace all presets with the starter set? Your edits will be lost.')) return;
-        await call('presets:reset'); presetEditing = null; renderPresets();
+        if (!confirm(presetHistory ? 'Replace all presets with the starter set? The ones you have now are kept, and can be brought back from Deleted or Earlier versions.' : 'Replace all presets with the starter set? Your edits will be lost.')) return;
+        await presetSaveNow(); await call('presets:reset'); presetEditing = null; presetHistoryAt = 0; renderPresets();
       } }, 'Reset to starter presets')),
     )),
   );
