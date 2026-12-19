@@ -67,7 +67,7 @@ function learnPips(n, small) {
 
 function learnBar(done, of) {
   const pct = of > 0 ? Math.min(100, Math.round((100 * done) / of)) : 0;
-  return h('span', { class: 'wb learn-bar' }, h('i', { style: `width:${pct}%` }));
+  return h('span', { class: `wb learn-bar${pct === 100 ? ' full' : ''}` }, h('i', { style: `width:${pct}%` }));
 }
 
 const learnTile = (num, label) => h('div', { class: 'ws' }, h('b', {}, num), h('span', {}, label));
@@ -91,20 +91,13 @@ const learnSkillName = (id) => learnNames[id] || String(id).replace(/[-_]+/g, ' 
 // Shown in place of the page when Learn can't open: the reason, and what the user can do.
 function learnNotReady(r) {
   const reason = r && r.reason;
-  const text = reason === 'client' ? 'Learn is for the sales team.'
-    : reason === 'setup' ? 'Learn isn’t switched on for the team yet.'
-      : reason === 'signedout' ? 'Sign in to use Learn.'
-        : 'Learn can’t reach Cue’s cloud right now.';
-  const more = reason === 'setup' ? 'For an admin: the Learn database update has not been run yet.'
-    : reason === 'signedout' ? 'Your drills, streak and progress are saved to your Cue account.'
-      : reason === 'client' ? null : 'Check the connection, then try again.';
-  $view.replaceChildren(
-    h('h1', { class: 'page' }, 'Learn'),
-    h('p', { class: 'sub' }, text),
-    more ? h('p', { class: 'sub' }, more) : null,
-    reason === 'client' ? null
-      : reason === 'signedout' ? h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => { sessionStorage.removeItem('cue-offline'); renderSignIn(); } }, 'Sign in'))
-        : h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go({ view: 'learn' }) }, 'Try again')));
+  const again = () => go({ view: 'learn' });
+  $view.replaceChildren(h('h1', { class: 'page' }, 'Learn'),
+    reason === 'client' ? empty(ICON.learn, 'Learn is for the sales team')
+      : reason === 'signedout' ? empty(ICON.learn, 'Sign in to use Learn', 'Your drills, streak and progress are saved to your Cue account.',
+        h('button', { class: 'btn primary', onclick: () => { sessionStorage.removeItem('cue-offline'); renderSignIn(); } }, 'Sign in'))
+        : reason === 'setup' ? errorState('Learn isn’t switched on for the team yet', 'For an admin: the Learn database update has not been run yet.', again)
+          : errorState('Learn didn’t load', NOT_LOADED, again));
 }
 
 function learnMessage(text) {
@@ -117,8 +110,8 @@ async function renderLearn(id) {
   learnSession = null;
   if (viewAs) return learnMessage('Not available while viewing as someone.');
   if (id === 'session' || id === 'review' || String(id || '').startsWith('unit:')) return learnStart(fresh, id);
+  $view.replaceChildren(pageLoading('Loading…', h('h1', { class: 'page' }, id === 'library' ? 'Drill library' : 'Learn')));
   if (id === 'library') return learnLibraryView(fresh);
-  $view.replaceChildren(h('div', { class: 'placeholder' }, h('span', { class: 'spin' }), 'Loading…'));
   return learnHomeView(fresh);
 }
 
@@ -144,19 +137,18 @@ async function learnHomeView(fresh) {
     learnTile(`${r.streak || 0} ${r.streak === 1 ? 'day' : 'days'}`, 'streak'),
     h('div', { class: 'ws' }, h('b', {}, t.goalMet ? `${t.answers || 0}` : `${t.answers || 0} / ${goal}`), h('span', {}, t.goalMet ? 'answers today · goal met' : 'answers today'), learnBar(t.answers || 0, goal)),
     learnTile(`${r.xpWeek || 0}`, 'XP this week'),
-    learnTile(`${due}`, 'cards due now'));
+    h('div', { class: 'ws' }, h('b', {}, `${due}`), h('span', {}, 'cards due now'), due > 0 ? h('button', { class: 'link-btn', onclick: () => go({ view: 'learn', id: 'review' }) }, 'Review due cards') : null));
 
   const actions = h('div', { class: 'row learn-actions' },
-    h('button', { class: 'btn primary', onclick: () => go({ view: 'learn', id: 'session' }) }, 'Start today’s session'),
-    due > 0 ? h('button', { class: 'btn', onclick: () => go({ view: 'learn', id: 'review' }) }, `Review due cards · ${due}`) : null,
-    h('span', { class: 'learn-note' }, 'About five minutes, 12 drills'));
+    r.me && r.me.admin ? h('button', { class: 'btn', title: `${r.total || 0} stored · ${counts.runtime || 0} built from the preset`, onclick: () => go({ view: 'learn', id: 'library' }) }, 'Drill library') : null,
+    h('button', { class: 'btn primary', onclick: () => go({ view: 'learn', id: 'session' }) }, 'Start today’s session'));
 
   // The focus habit and the weak spots, from the rep's own calls first.
   const real = [];
   if (r.focus) {
     const u = idx.map[r.focus.skill];
     real.push(h('div', { class: 'learn-focus' },
-      h('div', { class: 'grow' }, h('b', {}, `Focus habit: ${r.focus.label}`), h('span', {}, `${r.focus.streak} of ${r.focus.need} counted calls in a row. Drill it here, then use it on the next call.`)),
+      h('div', { class: 'grow' }, h('b', {}, `${r.focus.streak ? 'Keep doing' : 'Focus habit'}: ${r.focus.label}`), h('span', {}, `${r.focus.streak ? `${r.focus.streak} of ${r.focus.need} counted calls in a row. ` : ''}Drill it here, then use it on the next call.`), (r.focus.keep || []).map((k) => h('span', {}, `Keep doing: ${k.label} (${k.streak} of ${r.focus.need})`))),
       u ? practise(u.unit) : null));
   }
   const weakRow = (w) => {
@@ -170,11 +162,7 @@ async function learnHomeView(fresh) {
   real.push(...weak.filter((w) => w.source !== 'team').map(weakRow));
   const teamWeak = weak.filter((w) => w.source === 'team').map(weakRow);
 
-  const team = r.me && r.me.admin && Array.isArray(r.team) ? learnTeamTable(r.team, idx) : null;
-  const libLink = r.me && r.me.admin
-    ? h('div', { class: 'row learn-lib-link' }, h('button', { class: 'link-btn', onclick: () => go({ view: 'learn', id: 'library' }) },
-      `Drill library · ${r.total || 0} stored · ${counts.runtime || 0} built from the preset`))
-    : null;
+  const team = r.me && r.me.admin && Array.isArray(r.team) && r.team.length ? learnTeamTable(r.team, idx) : null;
 
   const course = idx.units.map((u) => h('div', { class: 'learn-unit' },
     h('div', { class: 'learn-unit-head' },
@@ -187,39 +175,43 @@ async function learnHomeView(fresh) {
       learnPips(skillLv[id], true)))));
 
   $view.replaceChildren(
-    h('h1', { class: 'page' }, 'Learn'),
-    h('p', { class: 'sub' }, `Short daily drills on closing, from the team’s own calls and the coaching checklist${r.presetName ? ` · ${r.presetName}` : ''}.`),
+    pageHead('Learn', actions),
+    h('p', { class: 'sub' }, `About five minutes, 12 drills on closing, from the team’s own calls and the coaching checklist${r.presetName ? ` · ${r.presetName}` : ''}.`),
     sum,
-    actions,
     real.length ? learnSectionHead('On your real calls') : null,
     real,
     teamWeak.length ? learnSectionHead('Weak spots across the team') : null,
     teamWeak,
     team ? learnSectionHead('Team') : null,
     team,
-    libLink,
     learnSectionHead('Course'),
     r.total === 0 ? h('p', { class: 'learn-note' }, 'The drill library is empty, so the sessions use the preset alone.') : null,
     course);
+}
+
+// A day without a time ('2026-12-19'), read as a day on this computer's clock.
+function learnDay(day) {
+  const t = day ? new Date(`${day}T00:00`) : null;
+  return t && t.getTime() === new Date().setHours(0, 0, 0, 0) ? 'Today' : agoText(t?.getTime(), 'Not yet', false);
 }
 
 function learnTeamTable(team, idx) {
   const head = h('div', { class: 'learn-tr learn-th' },
     h('span', { class: 'grow' }, 'Name'),
     h('span', { class: 'learn-n' }, 'Streak'),
-    h('span', { class: 'learn-n' }, 'Answers this week'),
-    h('span', { class: 'learn-n' }, 'XP this week'),
-    h('span', { class: 'learn-n' }, 'Last practised'),
+    h('span', { class: 'learn-n' }, 'Answers'),
+    h('span', { class: 'learn-n' }, 'XP'),
+    h('span', { class: 'learn-n learn-day' }, 'Last active'),
     h('span', { class: 'learn-units-cell' }, idx.units.map((u, i) => h('span', { class: 'learn-unit-col', title: u.name }, String(i + 1)))));
   const rows = team.map((m) => h('div', { class: 'learn-tr' },
-    h('span', { class: 'grow' }, m.name || 'Someone'),
+    h('span', { class: 'grow', title: m.name }, m.name || 'Someone'),
     h('span', { class: 'learn-n' }, `${m.streak || 0}`),
     h('span', { class: 'learn-n' }, `${m.answersWeek || 0}`),
     h('span', { class: 'learn-n' }, `${m.xpWeek || 0}`),
-    h('span', { class: 'learn-n' }, m.lastDay || 'Not yet'),
+    h('span', { class: 'learn-n learn-day' }, learnDay(m.lastDay)),
     h('span', { class: 'learn-units-cell' }, idx.units.map((u) => learnPips((m.units || {})[u.id], true)))));
   // The numbers in the unit columns, named once under the table.
-  const legend = h('p', { class: 'learn-note' }, idx.units.map((u, i) => `${i + 1} ${u.name}`).join(' · '));
+  const legend = h('p', { class: 'learn-note' }, 'Answers and XP are this week’s. Units: ', idx.units.map((u, i) => `${i + 1} ${u.name}`).join(' · '));
   return h('div', {}, h('div', { class: 'learn-table' }, head, rows), legend);
 }
 
@@ -231,7 +223,7 @@ async function learnStart(fresh, id) {
   let opts = {};
   if (id === 'review') opts = { review: true, size: learnHome && learnHome.due ? Math.min(30, learnHome.due) : 12 };
   else if (String(id).startsWith('unit:')) opts = { unit: String(id).slice(5) };
-  $view.replaceChildren(h('div', { class: 'placeholder' }, h('span', { class: 'spin' }), 'Setting up today’s drills…'));
+  $view.replaceChildren(pageLoading('Setting up today’s drills…'));
   const r = await learnCall('learn:session', opts);
   if (!fresh()) return;
   if (r.ready === false || !Array.isArray(r.drills)) return learnNotReady(r);
@@ -286,15 +278,17 @@ function learnShow() {
     S.warn ? h('div', { class: 'banner warn learn-warn' }, S.warn) : null,
     h('div', { class: 'learn-meta' }, `${learnSkillName(d.skill)} · ${d.unitName || ''}`, d.isNew ? ' · new' : ''),
     h('div', { class: 'learn-drill', 'data-kind': d.kind }, [learnQuote(d.body || {}), learnBody(S, d)].flat(Infinity)),
-    h('div', { class: 'learn-keys' }, learnKeysHint(d, u))));
+    h('div', { class: 'learn-keys' }, learnKeysHint(d, u).split(/[[\]]/).map((x, i) => (i % 2 ? h('span', { class: 'kbd' }, x) : x)))));
 }
 
+// The keys that work right now; each one in brackets is drawn as a key.
 function learnKeysHint(d, u) {
-  if (d.kind === 'card') return u.revealed ? '1 to 4 grade it · Esc quits' : 'Space shows the answer · Esc quits';
-  if (d.kind === 'choice') return u.done ? 'Space or Enter for next · Esc quits' : 'A to D or 1 to 4 pick · Esc quits';
-  if (d.kind === 'rewrite') return u.compared ? 'Space or Enter for next · Esc quits' : 'Cmd + Enter compares · Esc quits';
-  if (d.kind === 'order') return u.checked ? 'Space or Enter for next · Esc quits' : 'Arrows select · Alt + arrows move · Enter checks';
-  return 'Enter checks · Esc quits';
+  const next = '[Space] or [Enter] for next · [Esc] quits';
+  if (d.kind === 'card') return u.revealed ? '[1] to [4] grade it · [Esc] quits' : '[Space] shows the answer · [Esc] quits';
+  if (d.kind === 'choice') return u.done ? next : '[A] to [D] or [1] to [4] pick · [Esc] quits';
+  if (d.kind === 'rewrite') return u.compared ? next : `[${onMac() ? 'Cmd' : 'Ctrl'}] [Enter] compares · [Esc] quits`;
+  if (d.kind === 'order') return u.checked ? next : '[↑] [↓] select · [Alt] [↑] [↓] move · [Enter] checks · [Esc] quits';
+  return u.checked ? next : '[Enter] checks · [Esc] quits';
 }
 
 // The transcript excerpt, set apart: prospect, rep and coach lines look different, with the source under them.
@@ -347,8 +341,7 @@ function learnCardBody(d, b, u) {
   if (!u.revealed) return [
     h('div', { class: 'learn-prompt' }, learnText(b.front)),
     h('div', { class: 'row learn-actions' },
-      h('button', { class: 'btn primary', onclick: () => learnReveal() }, 'Show answer'),
-      h('span', { class: 'learn-note' }, 'Space shows the answer'))];
+      h('button', { class: 'btn primary', onclick: () => learnReveal() }, 'Show answer'))];
   return [
     h('div', { class: 'learn-prompt' }, learnText(b.front)),
     h('div', { class: 'learn-back' }, (b.back || []).map((l) => h('p', {}, learnText(l)))),
@@ -394,8 +387,7 @@ function learnRewriteBody(b, u) {
     u.compared ? null : [
       h('textarea', { class: 'learn-write', rows: '4', placeholder: 'Write the line you would say', 'aria-label': 'Your line', autofocus: true, value: u.value, oninput: (e) => { u.value = e.target.value; } }),
       h('div', { class: 'row learn-actions' },
-        h('button', { class: 'btn primary', onclick: () => learnCompare() }, 'Compare'),
-        h('span', { class: 'learn-note' }, 'Cmd + Enter compares')),
+        h('button', { class: 'btn primary', onclick: () => learnCompare() }, 'Compare')),
     ],
     u.compared ? [
       // The rep's own line stays on screen next to the model, so the self-check has something to compare against.
@@ -742,12 +734,13 @@ function learnKey(e) {
 
 // Esc quits. The confirm only comes up once an answer has been given, and the queue of
 // unsent answers is dropped with the session.
-function learnQuit() {
+async function learnQuit() {
   const S = learnSession;
   const unsaved = S ? S.outbox.length : 0;
   if (unsaved) {
-    if (!confirm(`${unsaved} ${unsaved === 1 ? 'answer has' : 'answers have'} not saved and will be lost. Quit anyway?`)) return;
-  } else if (S && !S.ended && S.answers > 0 && !confirm('Quit this session? Answers you gave are kept.')) return;
+    if (!await askFirst({ title: 'Quit anyway?', words: `${unsaved} ${unsaved === 1 ? 'answer has' : 'answers have'} not saved and will be lost.`, confirm: 'Quit', danger: true })) return;
+  } else if (S && !S.ended && S.answers > 0 && !await askFirst({ title: 'Quit this session?', words: 'Answers you gave are kept.', confirm: 'Quit' })) return;
+  if (learnSession !== S) return;
   if (S) { S.outbox = []; clearTimeout(S.retry); S.retry = null; learnUnsent.delete(S); }
   learnSession = null;
   learnStopKeys();
@@ -806,13 +799,13 @@ async function learnLibraryView(fresh) {
   const list = r.error ? null : learnListOf(r);
   if (!list) {
     $view.replaceChildren(
+      h('button', { class: 'link-btn back', onclick: () => go({ view: 'learn' }) }, ico('left'), 'Learn'),
       h('h1', { class: 'page' }, 'Drill library'),
-      h('div', { class: 'banner warn' }, r.error || 'The drill library can’t load right now.'),
-      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => go({ view: 'learn' }) }, 'Back to Learn')));
+      errorState('The drill library didn’t load', r.error || NOT_LOADED, renderView));
     return;
   }
   if (home.names && typeof home.names === 'object') Object.assign(learnNames, home.names);
-  learnLib = { drills: list, idx: learnIndex(home.course), filter: { unit: '', kind: '', active: 'active', text: '' }, form: null, msg: null, view: null };
+  learnLib = { drills: list, runtime: (home.counts || {}).runtime || 0, idx: learnIndex(home.course), filter: { unit: '', kind: '', active: 'active', text: '' }, form: null, msg: null, view: null };
   learnLibDraw();
 }
 
@@ -824,33 +817,31 @@ function learnLibDraw() {
   if (!L) return;
   const f = L.filter;
   const msg = L.msg ? learnLibMsg(L.msg) : null;
-  const head = [
-    h('div', { class: 'row learn-back' }, h('button', { class: 'link-btn', onclick: () => go({ view: 'learn' }) }, 'Back to Learn')),
-    h('h1', { class: 'page' }, 'Drill library'),
-    h('p', { class: 'sub' }, 'The drills the team practises. Changes reach everyone the next time they start a session. The drills built from the coaching preset are not listed here.'),
+  const head = (...right) => [
+    h('button', { class: 'link-btn back', onclick: () => go({ view: 'learn' }) }, ico('left'), 'Learn'),
+    pageHead('Drill library', ...right),
+    h('p', { class: 'sub' }, `The drills the team practises. Changes reach everyone the next time they start a session. The ${L.runtime} drills built from the coaching preset are not listed here.`),
     msg,
   ];
   if (L.form) {
-    $view.replaceChildren(...head, learnEditor(L));
+    $view.replaceChildren(...head(), learnEditor(L));
     return;
   }
   const fileInput = h('input', { type: 'file', accept: '.json,application/json', class: 'learn-hide', onchange: (e) => learnImport(e.target) });
-  const tools = h('div', { class: 'row learn-actions' },
-    h('button', { class: 'btn primary', onclick: () => { L.form = learnFormFor(null, L); L.msg = null; learnLibDraw(); } }, 'Add a drill'),
+  const tools = [fileInput,
     h('button', { class: 'btn', onclick: () => fileInput.click() }, 'Import file…'),
-    fileInput);
+    h('button', { class: 'btn primary', onclick: () => { L.form = learnFormFor(null, L); L.msg = null; learnLibDraw(); } }, 'Add a drill')];
   const sel = (value, opts, onchange) => h('select', { class: 'input learn-filter', onchange: (e) => onchange(e.target.value) },
     opts.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
   const filters = h('div', { class: 'row learn-filters' },
+    searchField('Search text, source or ref', { value: f.text, oninput: (e) => { f.text = e.target.value; learnLibList(L); } }),
     sel(f.unit, [['', 'All units'], ...L.idx.units.map((u) => [u.id, u.name])], (v) => { f.unit = v; learnLibDraw(); }),
     sel(f.kind, [['', 'All kinds'], ['card', 'Cards'], ['choice', 'Choice'], ['rewrite', 'Rewrite']], (v) => { f.kind = v; learnLibDraw(); }),
     sel(f.active, [['active', 'Active'], ['inactive', 'Inactive'], ['all', 'All']], (v) => { f.active = v; learnLibDraw(); }));
-  const search = h('input', { type: 'search', class: 'input learn-filter learn-search', placeholder: 'Search text, source or ref', 'aria-label': 'Search the library', value: f.text,
-    oninput: (e) => { f.text = e.target.value; learnLibList(L); } });
   const note = h('p', { class: 'learn-note' });
   const list = h('div', { class: 'learn-lib-list' });
   L.view = { note, list };
-  $view.replaceChildren(...head, tools, filters, search, note, list);
+  $view.replaceChildren(...head(...tools), filters, note, list);
   learnLibList(L);
 }
 
@@ -939,7 +930,7 @@ function learnEditor(L) {
       : [text('Prompt', 'prompt'), text('Weak line', 'weak', 'Optional. The line a rep would say today.'), area('Model line', 'model', 3, 'A strong version, one line per row.'), area('Checks', 'checks', 3, 'Two to four things a good line does, one per line.')];
   const actions = h('div', { class: 'row learn-actions' },
     h('button', { class: 'btn primary', onclick: () => learnSaveForm(L) }, 'Save drill'),
-    h('button', { class: 'btn', onclick: () => { L.form = null; L.msg = null; learnLibDraw(); } }, 'Cancel'));
+    h('button', { class: 'btn ghost', onclick: () => { L.form = null; L.msg = null; learnLibDraw(); } }, 'Cancel'));
   return h('div', { class: 'panel learn-form' },
     field('Kind', kindSel),
     field('Skill', skillSel),
@@ -1011,7 +1002,7 @@ async function learnSaveDrill(d, change) {
 }
 
 async function learnDeleteDrill(d) {
-  if (!confirm('Delete this drill? It can’t be undone.')) return;
+  if (!await askFirst({ title: 'Delete this drill?', words: 'It can’t be undone.', confirm: 'Delete', danger: true })) return;
   const L = learnLib;
   const r = await learnCall('learn:drill:delete', { id: d.id });
   if (route.id !== 'library' || L !== learnLib) return;

@@ -1,9 +1,9 @@
 // The cue card. Main pushes state; this draws it and reports its height so
 // the window hugs the content.
 //
-// Default view is deliberately tiny: progress dots and the one beat to hit
-// next. The full list is one click away, and an objection card takes over
-// the space when the prospect raises one.
+// Default view is deliberately tiny: one line with the beat to hit next, right
+// above the recording widget. The open card is one click away, the full list one
+// more, and an objection opens the card when the prospect raises one.
 
 // Empty pieces (null/false/'') are skipped instead of being printed as text.
 {
@@ -24,11 +24,14 @@ let justDone = null;          // {label, until} shown briefly when a beat ticks
 let awakeUntil = 0;
 let lastObjectionAt = null;
 let selectedPreset = null;
+let askHidden = 0;          // that question, closed with Escape (by when it was asked)
+let askFocused = 0;         // that question, once its answer button has been given focus
 let showList = false;          // full checklist instead of just the next beat
 let objMore = false;           // show every line of the objection answer
 let showBook = false;          // the objection playbook
 let bookOpen = null;           // which playbook entry is open
 let showBrief = false;         // the prospect brief, opened from its one-line strip
+let showMore = false;          // the notification's preset, brief and meetings
 let level = 0;
 
 const ICON = {
@@ -61,7 +64,10 @@ function h(tag, attrs = {}, ...kids) {
 
 const call = (ch, arg) => window.cue.invoke(ch, arg);
 const ib = (icon, title, onclick) => h('button', { class: 'ib', title, 'aria-label': title, html: ICON[icon], onclick });
-const fmt = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const fmt = (ms) => { // 1:05:09 from an hour on
+  const s = Math.max(0, Math.floor(ms / 1000)); const m = Math.floor(s / 60); const two = (n) => String(n).padStart(2, '0');
+  return `${m < 60 ? m : `${Math.floor(m / 60)}:${two(m % 60)}`}:${two(s % 60)}`;
+};
 
 // ---------------------------------------------------------------------------
 // Redraw only when something visible changes, and never mid-click.
@@ -77,12 +83,12 @@ document.addEventListener('mouseup', () => {
 });
 
 function structureKey() {
-  const base = [state.mode, state.collapsed, state.idleOpacity, showList, objMore, !!justDone, showBrief];
-  if (state.mode !== 'live') return JSON.stringify([...base, state.app, state.title, state.presets, state.event && state.event.title, state.dreamScore, state.focus, state.brief]);
+  const base = [state.mode, state.collapsed, state.idleOpacity, showList, objMore, !!justDone, showBrief, showMore];
+  if (state.mode !== 'live') return JSON.stringify([...base, state.app, state.title, state.presets, state.event && state.event.title, state.meetings, state.dreamScore, state.focus, state.brief, state.suggestedPresetId]);
   const s = state.snapshot;
   return JSON.stringify([...base, state.callMode, state.title, state.warning, state.setupWarning, s.presetName, state.askEnd && state.askEnd.at, state.sharingWhole, state.shareTip,
     s.teamNudge && s.teamNudge.at, s.pitchNudge && s.pitchNudge.at, s.focusNudge && s.focusNudge.at, s.focus && [s.focus.label, s.focus.done, s.focus.skipped, s.focus.streak],
-    s.items.map((i) => [i.id, i.done, i.skipped, i.say]), s.goodNow, s.brief, state.prepping, state.callBrief && [state.callBrief.id, state.callBrief.builtAt], state.winHint, state.talk && [state.talk.me, state.talk.lately], state.coachNudge && state.coachNudge.at, showBook, bookOpen, s.objection && [s.objection.id, s.objection.at]]);
+    state.askEvent && state.askEvent.at, s.items.map((i) => [i.id, i.done, i.skipped, i.say]), s.goodNow, s.brief, state.prepping, state.callBrief && [state.callBrief.id, state.callBrief.builtAt, !!state.callBrief.unconfirmed], state.winHint, state.talk && [state.talk.me, state.talk.lately], state.coachNudge && state.coachNudge.at, showBook, bookOpen, s.objection && [s.objection.id, s.objection.at]]);
 }
 
 function update() {
@@ -94,22 +100,64 @@ function update() {
 let lastPhase = null;
 function render() {
   lastKey = structureKey();
-  const asking = state.mode === 'live' && state.askEnd;
-  const pill = state.mode === 'live' && state.collapsed && !asking;
-  const phase = asking ? 'ask' : state.mode === 'live' ? `live-${state.callMode}-${pill ? 'pill' : 'card'}` : state.mode;
-  card.className = ['card', state.mode === 'idle' && 'hidden', pill && 'pill', (Date.now() < awakeUntil || state.mode !== 'live') && 'awake'].filter(Boolean).join(' ');
+  const question = meetingAsk();
+  const pill = isLine();
+  const phase = state.mode === 'live' && state.askEnd ? 'ask' : state.mode === 'live' ? `live-${state.callMode}-${pill ? 'pill' : 'card'}` : state.mode;
+  card.className = ['card', state.mode === 'idle' && 'hidden', pill && 'pill', state.mode === 'prompt' && 'note', (Date.now() < awakeUntil || state.mode !== 'live') && 'awake'].filter(Boolean).join(' ');
   if (phase !== lastPhase) { lastPhase = phase; card.classList.remove('swap'); void card.offsetWidth; card.classList.add('swap'); }
   // Lists that scroll inside the card keep their place when the card is redrawn (talk time
   // changes every few seconds).
   const keep = {};
   for (const c of ['list', 'brief-lines', 'book']) { const el = card.querySelector(`.${c}`); if (el && el.scrollTop) keep[c] = el.scrollTop; }
+  // The question's focus stays on the button (or list) it was on; a new question starts on its answer button.
+  const onAsk = document.activeElement && document.activeElement.closest('.meet-ask') ? document.activeElement.dataset.k : null;
+  const fresh = question && askFocused !== question.at;
   card.replaceChildren(...(views[state.mode] || (() => []))());
   for (const [c, top] of Object.entries(keep)) { const el = card.querySelector(`.${c}`); if (el) el.scrollTop = top; }
+  if (question && (fresh || onAsk)) { askFocused = question.at; card.querySelector(`.meet-ask [data-k="${fresh ? 'yes' : onAsk}"]`)?.focus({ preventScroll: true }); }
   requestAnimationFrame(reportSize);
 }
 
+// The window hugs the card. line: the one-line card, which always sits on the recording widget.
 function reportSize() {
-  call('overlay:resize', state.mode === 'idle' ? 40 : root.getBoundingClientRect().height);
+  const r = root.getBoundingClientRect();
+  call('overlay:resize', state.mode === 'idle' ? { height: 40 } : { height: r.height, width: r.width, line: isLine() });
+}
+const isLine = () => state.mode === 'live' && state.callMode !== 'notes' && !!state.collapsed && !state.askEnd && !meetingAsk();
+
+// ---------------------------------------------------------------------------
+// Which meeting is this?
+// ---------------------------------------------------------------------------
+// Cue started this call on a calendar meeting by the clock and heard nobody on its invite. Asked on top of the
+// card, so the beats stay in view while the rep decides. Escape puts the question away (the call's page asks again).
+const meetingAsk = () => (state.mode === 'live' && !state.askEnd && state.askEvent && state.askEvent.at !== askHidden ? state.askEvent : null);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && meetingAsk()) { askHidden = state.askEvent.at; render(); } });
+// With two meetings at one time the call has no company until the rep says which: put away, the question leaves a
+// line on the card that brings it back.
+const meetingParked = () => (state.mode === 'live' && !state.askEnd && state.askEvent?.clash && state.askEvent.at === askHidden
+  ? h('button', { class: 'meet-later', onclick: () => { askHidden = 0; askFocused = 0; render(); } }, h('span', {}, 'Which meeting is this?'), h('span', { class: 'meet-later-go' }, 'Choose'))
+  : null);
+function meetingQuestion(ask) {
+  const opts = ask.options || [];
+  const one = opts.length < 2;
+  const line = (o) => `${o.title}${o.when ? ` · ${String(o.when).replace(/ /g, '\u00a0')}` : ''}`; // a time is never cut in two
+  const title = one ? 'Is this the calendar meeting?' : 'Which meeting is this?';
+  const who = one && opts[0] && opts[0].who && opts[0].who.length ? `With ${opts[0].who.join(', ')}. ` : '';
+  const answer = (index) => call('call:eventAnswer', { index });
+  // Several meetings: one button each, the people first (that is what the rep knows them by), none of them chosen
+  // beforehand.
+  const choice = (o, i) => h('button', { class: 'meet-opt', 'data-k': `opt${i}`, onclick: () => answer(i) },
+    h('span', { class: 'meet-opt-who' }, (o.who || []).join(', ') || o.title),
+    h('span', { class: 'meet-opt-what' }, line(o)));
+  return h('div', { class: 'meet-ask', role: 'group', 'aria-label': title },
+    h('div', { class: 'meet-ask-q' }, title),
+    one ? h('div', { class: 'meet-ask-what' }, opts[0] ? line(opts[0]) : '') : null,
+    h('div', { class: 'meet-ask-why' }, ask.clash ? 'Two meetings are booked for this time.' : `${who}Nobody on the invite has been named yet.`),
+    one ? null : opts.map(choice),
+    h('div', { class: 'dlg-row' },
+      one ? null : h('button', { class: 'btn-ghost', 'data-k': 'later', onclick: () => { askHidden = ask.at; render(); } }, 'Later'),
+      h('button', { class: 'btn-ghost', 'data-k': 'no', onclick: () => answer(null) }, one ? 'No, a different call' : 'None of these'),
+      one ? h('button', { class: 'btn-go', 'data-k': 'yes', onclick: () => answer(0) }, 'Yes, it is') : null));
 }
 
 // ---------------------------------------------------------------------------
@@ -119,19 +167,28 @@ function reportSize() {
 const views = {
   idle: () => [],
 
+  // One small notification, top right: the meeting, one quiet line, Start. The preset, the brief and
+  // the two-meetings line are behind "More", always in the page so a screen reader finds them.
   prompt: () => {
     if (!selectedPreset) selectedPreset = state.suggestedPresetId || state.defaultPresetId || state.presets?.[0]?.id;
     const chosen = (state.presets || []).find((p) => p.id === selectedPreset);
-    return dialog({
-      title: state.event?.title || (chosen?.kind === 'notes' ? 'Take notes?' : 'Call detected'),
-      sub: `${state.app ? shortApp(state.app) : state.event ? 'On your calendar now' : 'Call'} · not recording yet`,
-      body: h('select', { class: 'dlg-select', 'aria-label': 'Preset', onchange: (e) => { selectedPreset = e.target.value; render(); } },
-        h('optgroup', { label: 'Coach me' }, (state.presets || []).filter((p) => p.kind !== 'notes').map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name))),
-        h('optgroup', { label: 'Just take notes' }, (state.presets || []).filter((p) => p.kind === 'notes').map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name)))),
-      after: [promptBrief(state.brief), state.focus && chosen && (state.focus.presets || []).includes(chosen.id) ? focusLine({ label: state.focus.label }) : null],
-      primary: ['Start', () => call('prompt:answer', { start: true, presetId: selectedPreset })],
-      secondary: ['Not now', () => call('prompt:answer', { start: false })],
-    });
+    const two = state.meetings; // booked for the same time: Cue asks which once the call starts
+    const title = two ? 'Two meetings now' : state.event?.title || (chosen?.kind === 'notes' ? 'Take notes?' : 'Call detected');
+    const where = state.app ? shortApp(state.app).replace(/^Google /, '') : state.event || two ? 'on your calendar' : '';
+    const options = (kind, label) => h('optgroup', { label }, (state.presets || []).filter((p) => (p.kind === 'notes') === (kind === 'notes')).map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name)));
+    return [
+      h('div', { class: 'note-row' },
+        h('img', { class: 'mark', src: 'assets/logo.svg', alt: '' }),
+        h('div', { class: 'note-tx' },
+          h('div', { class: 'note-title', title }, title),
+          h('div', { class: 'note-sub' }, ['Not recording', where].filter(Boolean).join(' · '))),
+        h('button', { class: 'btn-go', onclick: () => call('prompt:answer', { start: true, presetId: selectedPreset }) }, 'Start'),
+        h('button', { class: `ib more-b ${showMore ? 'open' : ''}`, 'data-more': '', title: showMore ? 'Less' : 'More', 'aria-label': 'Preset and details', 'aria-expanded': String(showMore), html: ICON.up, onclick: () => { showMore = !showMore; render(); } }),
+        ib('x', 'Not now', () => call('prompt:answer', { start: false }))),
+      h('div', { class: 'note-more', hidden: !showMore },
+        h('select', { class: 'dlg-select', 'aria-label': 'Preset', onchange: (e) => { selectedPreset = e.target.value; call('prompt:preset', selectedPreset); render(); } }, options('coach', 'Coach me'), options('notes', 'Just take notes')),
+        promptMeetings(two), promptBrief(state.brief),
+        state.focus && chosen && (state.focus.presets || []).includes(chosen.id) ? focusLine(state.focus) : null)];
   },
 
   writing: () => dialog({ title: 'Writing your notes…', spin: true }),
@@ -162,20 +219,26 @@ const views = {
         h('span', { class: 'time', 'data-elapsed': s.startedAt }, fmt(Date.now() - s.startedAt)),
         ib('notes', 'Open notes', () => call('overlay:open-main', { view: 'live' })),
         ib('stop', 'End and write notes', () => call('call:stop'))),
+        meetingAsk() ? meetingQuestion(meetingAsk()) : meetingParked(),
+        state.warning ? h('div', { class: 'warn-line', title: state.warning, onclick: () => call('overlay:open-main', { view: 'settings' }) }, state.warning) : null,
         s.teamNudge ? teamNudge(s.teamNudge) : null];
     }
-    if (state.collapsed) {
+    // One line: the thing that matters most right now. The clock and End are on the widget under it.
+    if (isLine()) {
       const good = open.find((i) => i.id === s.goodNow);
-      const text = s.objection ? s.objection.title : good ? good.label : open.length ? `${open.length} to cover` : 'All beats covered';
-      return [h('div', { class: 'pill-in' },
-        h('img', { class: 'mark', src: 'assets/logo.svg', alt: '' }),
-        statusDot(),
+      const why = statusWhy();
+      const alert = s.objection ? s.objection.title : state.sharingWhole ? 'They may see this card: share a tab' : state.warning || s.focusNudge?.text || s.pitchNudge?.text || state.coachNudge?.text;
+      const text = alert || (good || open[0] || {}).label || (s.items.length ? 'Every beat covered' : 'No beats on this preset');
+      return [h('button', { class: 'line', title: `${text}\nClick to open the card`, 'aria-label': `${s.done} of ${s.total} beats covered. ${text}. Open the card`, onclick: () => call('overlay:collapse', false) },
+        why ? statusDot() : null,
         h('span', { class: 'count' }, `${s.done}/${s.total}`),
-        h('span', { class: `nx ${s.objection ? 'obj-on' : ''}`, title: text }, text),
-        ib('up', 'Expand', () => call('overlay:collapse', false)))];
+        h('span', { class: `nx ${alert ? 'alert' : good ? 'good' : ''}` }, text),
+        h('span', { class: 'line-open', html: ICON.up }))];
     }
 
     const parts = [header(s)];
+    if (meetingAsk()) parts.push(meetingQuestion(meetingAsk()));
+    else if (meetingParked()) parts.push(meetingParked());
     if (state.sharingWhole) parts.push(h('div', { class: 'share-warn', role: 'alert' }, 'You’re sharing your whole screen, so they may see this card. Share a tab or window instead.'));
     else if (state.shareTip) parts.push(h('div', { class: 'share-tip' }, 'Presenting? Share a tab or window, not your entire screen.'));
     if (state.warning) parts.push(h('div', { class: 'warn-line', title: state.warning, onclick: () => call('overlay:open-main', { view: 'settings' }) }, state.warning));
@@ -185,7 +248,7 @@ const views = {
     if (s.teamNudge) parts.push(teamNudge(s.teamNudge));
     if (showBook) { parts.push(playbook()); return parts; }
     if (s.focusNudge && !s.teamNudge) parts.push(h('div', { class: 'pitch', role: 'status' }, h('span', { class: 'pitch-ico', html: ICON.target }), h('span', { class: 'grow' }, s.focusNudge.text), ib('x', 'Dismiss', () => call('call:dismiss-nudge'))));
-    else if (s.pitchNudge && !s.teamNudge) parts.push(h('div', { class: 'pitch', role: 'status' }, h('span', { class: 'pitch-ico', html: ICON.target }), h('span', { class: 'grow' }, s.pitchNudge), ib('x', 'Dismiss', () => call('call:dismiss-nudge'))));
+    else if (s.pitchNudge && !s.teamNudge) parts.push(h('div', { class: 'pitch', role: 'status' }, h('span', { class: 'pitch-ico', html: ICON.target }), h('span', { class: 'grow' }, s.pitchNudge.text), ib('x', 'Dismiss', () => call('call:dismiss-nudge'))));
     if (s.objection) parts.push(objection(s.objection));
     else if (s.brief || state.prepping || state.callBrief) parts.push(briefStrip(s.brief, state.callBrief, state.prepping));
     if (showList) parts.push(fullList(s));
@@ -196,10 +259,12 @@ const views = {
 
 // The one habit carried from the rep's last call: on the card all call, ticked like a beat.
 function focusLine(f) {
-  return h('div', { class: `focus-line ${f.done ? 'done' : ''}`, title: 'The one habit from your last call. It changes after you do it on 3 calls in a row.' },
-    h('span', { class: 'focus-k' }, f.done ? 'Focus done' : 'Your focus'),
+  const doing = f.streak > 0; // already being done: keep it up until it's 3 in a row
+  const title = [doing ? 'You’re already doing this. Three calls in a row and it has stuck.' : 'The one thing to work on from your last call.', ...(f.keep || []).map((k) => `Keep doing: ${k.label} (${k.streak} of 3)`)].join('\n');
+  return h('div', { class: `focus-line ${f.done ? 'done' : ''}`, title },
+    h('span', { class: 'focus-k' }, f.done ? 'Focus done' : doing ? 'Keep doing' : 'Your focus'),
     h('span', { class: 'focus-t' }, f.label),
-    f.streak ? h('span', { class: 'focus-n' }, `${f.streak} in a row`) : null);
+    doing ? h('span', { class: 'focus-n' }, `${f.streak} of 3`) : null);
 }
 
 // You vs them, by time actually spoken (green when they're doing most of the talking).
@@ -233,26 +298,24 @@ function teamNudge(n) {
 
 function shortApp(a) { return String(a).replace(' (Meet / Cal Video)', ''); }
 
+const statusWhy = () => state.warning || state.setupWarning || ((state.audio || {}).me === 'error' ? 'Microphone problem' : null);
 function statusDot() {
-  const a = state.audio || {};
-  const why = state.warning || state.setupWarning || (a.me === 'error' ? 'Microphone problem' : null);
+  const why = statusWhy();
   return h('span', { class: `status ${why ? 'warn' : ''}`, id: 'status', title: why || 'Listening' });
 }
 
-// Every non-live state uses the same small dialog: Cue mark, title, one line
-// of detail, optional picker, then the buttons.
-function dialog({ title, sub = null, body = null, after = null, primary = null, secondary = null, close = null, spin = false }) {
+// Writing, notes ready and "Meeting over?" use the same small dialog: Cue mark, title, one line
+// of detail, then the buttons: the way out first, the main one last, at the right.
+function dialog({ title, sub = null, primary = null, secondary = null, close = null, spin = false }) {
   return [h('div', { class: 'dlg' },
     h('div', { class: 'dlg-head' },
       spin ? h('span', { class: 'spin' }) : h('img', { class: 'mark', src: 'assets/logo.svg', alt: '' }),
       h('span', { class: 'dlg-title', title: title || '' }, title),
       close ? ib('x', 'Close', close) : null),
     sub ? h('div', { class: 'dlg-sub' }, sub) : null,
-    body,
-    after,
     primary || secondary ? h('div', { class: 'dlg-row' },
-      primary ? h('button', { class: 'btn-go', onclick: primary[1] }, primary[0]) : null,
-      secondary ? h('button', { class: 'btn-ghost', onclick: secondary[1] }, secondary[0]) : null) : null)];
+      secondary ? h('button', { class: 'btn-ghost', onclick: secondary[1] }, secondary[0]) : null,
+      primary ? h('button', { class: 'btn-go', onclick: primary[1] }, primary[0]) : null) : null)];
 }
 
 function header(s) {
@@ -289,7 +352,7 @@ function nextBeat(open) {
     good ? line(good, true) : null,
     good && state.winHint ? h('div', { class: 'win-hint' }, state.winHint) : null,
     ...(good ? rest.slice(0, 2) : rest.slice(0, 3)).map((i) => line(i, false)),
-    (good ? rest.length > 2 : rest.length > 3) ? h('button', { class: 'then', title: 'Show every beat', onclick: () => { showList = true; showBook = false; showBrief = false; render(); } }, `+${rest.length - (good ? 2 : 3)} more`) : null);
+    (good ? rest.length > 2 : rest.length > 3) ? h('button', { class: 'then', title: 'Show every beat', onclick: () => { showList = true; showBook = false; showBrief = false; render(); } }, `${rest.length - (good ? 2 : 3)} more`) : null);
 }
 
 // A beat the prep added for this call only (the preset doesn't have it): a quiet word after it.
@@ -320,12 +383,21 @@ function fullList(s) {
       h('button', { class: 'bring', title: 'Bring it back', 'aria-label': `Bring back: ${i.label}`, onclick: (e) => { e.stopPropagation(); call('call:skip', { id: i.id, skip: false }); } }, h('span', { html: ICON.back }), 'Bring back'))));
 }
 
+// Two meetings at this time, on the notification: both are named, neither is chosen for the rep.
+function promptMeetings(list) {
+  if (!list) return null;
+  return h('div', { class: 'pbrief' },
+    h('div', { class: 'pbrief-l' }, 'Two meetings at this time. Cue asks which one after you start.'),
+    list.map((m) => h('div', { class: 'pbrief-l' }, [m.title, m.when, ...(m.who || [])].filter(Boolean).join(' · '))));
+}
+
 // Who they are, from the prep before the call (their website and our past calls).
-// The Salesforce brief (who booked it, their size, what they want, their pain) on the Call
-// detected card: a few short lines before the call starts.
+// The Salesforce brief (who booked it, their size, what they want, their pain) on the
+// notification: a few short lines before the call starts.
 function promptBrief(b) {
   if (!b || !(b.lines || []).length) return null;
   return h('div', { class: 'pbrief', title: 'From Salesforce, the booking form and their website. "est." marks an estimate.' },
+    b.unconfirmed ? h('span', { class: 'brief-guess' }, 'Not confirmed') : null,
     b.lines.slice(0, 4).map((l) => h('div', { class: 'pbrief-l' }, l)));
 }
 
@@ -341,6 +413,7 @@ function briefStrip(b, cb = null, prepping = false) {
     x.decider?.v ? ['', `Decides: ${x.decider.v}`] : null,
     ...(x.call?.lines || []).map((l) => ['', `On the call: ${l}`]),
     ...(x.call?.quotes || []).map((q) => ['', `They said: “${q}”`]),
+    x.wrote ? ['', `Last wrote: ${x.wrote}`] : null,
     ...(x.history || []).map((l) => ['', `Before: ${l}`]),
     ...(x.watch || []).map((l) => ['heads', l]),
     ...(x.ask || []).map((q) => ['', `Ask: ${q}`]),
@@ -349,12 +422,15 @@ function briefStrip(b, cb = null, prepping = false) {
   ].filter(Boolean) : [];
   const fitted = b ? [...b.lines.map((l) => ['', l]), ...b.headsUp.map((l) => ['heads', l])] : [];
   const first = (cb?.lines || [])[0] || (b && (b.lines[0] || b.headsUp[0])) || '';
-  return h('div', { class: `brief ${showBrief ? 'open' : ''}` },
-    h('button', { class: 'brief-top', 'aria-expanded': String(showBrief), title: showBrief ? 'Hide' : 'About them, from Salesforce, their website and past calls', onclick: () => { showBrief = !showBrief; if (showBrief) showList = false; render(); } },
+  // A brief for a meeting that is only the calendar's guess says so, open or closed.
+  const guess = !!cb?.unconfirmed;
+  return h('div', { class: `brief ${showBrief ? 'open' : ''} ${guess ? 'guess' : ''}` },
+    h('button', { class: 'brief-top', 'aria-expanded': String(showBrief), title: showBrief ? 'Hide' : guess ? 'Not confirmed: the brief for the meeting your calendar shows now' : 'About them, from Salesforce, their website and past calls', onclick: () => { showBrief = !showBrief; if (showBrief) showList = false; render(); } },
       h('span', { class: 'brief-k' }, cb?.company || b?.name || b?.domain || 'About them'),
-      h('span', { class: 'brief-one' }, showBrief ? '' : first),
+      h('span', { class: 'brief-one' }, guess ? h('span', { class: 'brief-guess' }, 'Not confirmed') : showBrief ? '' : first),
       h('span', { class: 'brief-chev', html: ICON.up })),
     showBrief ? h('ul', { class: 'brief-lines' },
+      guess ? h('li', { class: 'heads' }, 'A guess from your calendar. It isn’t on the call until the meeting is confirmed.') : null,
       [...crm, ...(crm.length && fitted.length ? [['sep', '']] : []), ...fitted].map(([k, l]) => (k === 'sep' ? h('li', { class: 'sep' }) : h('li', { class: k }, l))),
       !b && prepping ? h('li', { class: 'pend' }, h('span', { class: 'spin-s' }), 'Fitting the beats to this prospect…') : null) : null);
 }
@@ -367,7 +443,7 @@ function objection(o) {
       h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'label' }, 'They asked'), h('div', { class: 'q', title: o.quote ? `“${o.quote}”` : '' }, o.title)),
       ib('x', 'Dismiss', () => { objMore = false; call('call:dismiss'); })),
     h('ul', {}, shown.map((line) => h('li', {}, line))),
-    lines.length > shown.length ? h('button', { class: 'more', onclick: () => { objMore = true; render(); } }, `+ ${lines.length - shown.length} more`) : null,
+    lines.length > shown.length ? h('button', { class: 'more', onclick: () => { objMore = true; render(); } }, `${lines.length - shown.length} more`) : null,
     o.caveat ? h('div', { class: 'caveat' }, o.caveat) : null,
     (o.links || []).length ? h('div', { class: 'links' }, o.links.map((l) => h('button', { onclick: () => call('shell:open', l.url) }, l.label || 'Open'))) : null,
   );
@@ -398,11 +474,11 @@ window.cue.on('overlay:state', (next) => {
       objMore = false;
       awakeUntil = Date.now() + 9000;
       setTimeout(() => card.classList.toggle('awake', Date.now() < awakeUntil), 9100);
-      if (next.collapsed) call('overlay:collapse', false);
+      if (next.collapsed) call('overlay:collapse', { open: true }); // Cue opens it, not the person: not remembered as their choice
     }
     lastObjectionAt = objAt;
     if (s.teamNudge && (!state.snapshot || !state.snapshot.teamNudge || state.snapshot.teamNudge.at !== s.teamNudge.at)) {
-      if (next.collapsed) call('overlay:collapse', false);
+      if (next.collapsed) call('overlay:collapse', { open: true }); // Cue opens it, not the person: not remembered as their choice
     }
   } else {
     prevDone = new Set();
@@ -411,7 +487,10 @@ window.cue.on('overlay:state', (next) => {
     showList = false;
     showBrief = false;
   }
-  if (next.mode !== 'prompt') selectedPreset = null;
+  // The app keeps the preset picked on a notification (prompt:preset) and suggests one for the next meeting, so
+  // a notification that is replaced, or gets its meeting's name, never starts with the last one's preset.
+  selectedPreset = null;
+  if (next.mode !== 'prompt') showMore = false;
   state = next;
   card.classList.toggle('awake', Date.now() < awakeUntil || state.mode !== 'live');
   update();

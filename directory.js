@@ -6,8 +6,9 @@
 const logoCache = new Map(); // domain -> data URL | null
 const logoWaiters = new Map(); // domain -> elements waiting for it
 let logoTimer = null;
-function companyLogo(domain, name, size = 26) {
-  const el = h('span', { class: 'ent-ico', style: `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.45)}px` }, (name || domain || '?')[0].toUpperCase());
+function companyLogo(domain, name, size = 24) {
+  const el = h('span', { class: 'ent-ico', style: `width:${size}px;height:${size}px` }, (name || domain || '?')[0].toUpperCase());
+  if (size < 24) el.innerHTML = ICON.companyTab; // its letter would be under 12px, and the name is right beside it
   if (!domain) return el;
   const d = String(domain).toLowerCase();
   const fill = (url) => { if (url) { el.classList.add('has-logo'); el.replaceChildren(h('img', { src: url, alt: '', draggable: 'false' })); } };
@@ -26,22 +27,23 @@ function companyLogo(domain, name, size = 26) {
 
 const TABS = [['home', 'Notes', 'notesTab'], ['companies', 'Companies', 'companyTab'], ['people', 'People', 'personTab'], ['files', 'Files', 'filesTab']];
 
-function tabBar(active) {
-  return h('div', { class: 'tabs' }, TABS.map(([view, label, icon]) => h('button', { class: `tab ${active === view ? 'on' : ''}`, onclick: (e) => {
+// Home's name, at its right the open tab's search field and buttons, and its tabs.
+function tabBar(active, ...right) {
+  const head = pageHead(isClientUser() ? 'Your calls' : 'Home', ...right);
+  head.lastChild.classList.add('tab-tools');
+  return isClientUser() ? [head] : [head, h('div', { class: 'tabs' }, TABS.map(([view, label, icon]) => h('button', { class: `tab ${active === view ? 'on' : ''}`, onclick: (e) => {
     // Show the new tab as chosen right away, even if its page takes a moment to load.
     for (const b of e.currentTarget.parentElement.children) b.classList.toggle('on', b === e.currentTarget);
     go({ view });
   } },
-    h('span', { class: 'tab-ico', html: ICON[icon] }), label)));
+    h('span', { class: 'tab-ico', html: ICON[icon] }), label)))];
 }
 
-const ago = (ts) => {
-  if (!ts) return '';
-  const d = Math.floor((Date.now() - new Date(ts).getTime()) / 86400000);
-  return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 30 ? `${d} days ago` : d < 365 ? `${Math.floor(d / 30)} mo ago` : `${Math.floor(d / 365)} yr ago`;
-};
 const fmtSize = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n > 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
-const searchBox = (placeholder, onInput) => h('input', { class: 'input search', type: 'search', placeholder, oninput: (e) => onInput(e.target.value.trim().toLowerCase()) });
+// A search field with its magnifier. words: what it searches, on hover and for screen readers; attrs: the field's own.
+const searchField = (words, attrs) => h('label', { class: 'find' }, ico('search'),
+  h('input', { placeholder: 'Search', title: words, 'aria-label': words, ...attrs, type: 'search', class: `input search ${attrs.class || ''}` }));
+const searchBox = (words, onInput) => searchField(words, { oninput: (e) => onInput(e.target.value.trim().toLowerCase()) });
 const match = (q, ...fields) => !q || fields.some((f) => String(f || '').toLowerCase().includes(q));
 
 // A list of calls, grouped by day; rows can be dragged onto folders.
@@ -106,19 +108,9 @@ function isLiveNow(c) {
 }
 
 function callAvatar(c, who) {
-  if (who.domain) return companyLogo(who.domain, who.company, 30);
-  const letter = (who.people[0] || '').trim()[0];
-  return h('span', { class: 'ent-ico neutral', style: 'width:30px;height:30px' }, letter ? letter.toUpperCase() : h('span', { html: ICON.calls, style: 'display:inline-grid;width:14px;height:14px' }));
-}
-
-// A person shows their company's favicon (from their work email); free mail and our own
-// team show their initial.
-function personIcon(p, size) {
-  const email = String(p.email || '').toLowerCase();
-  const domain = String(p.domain || email.split('@')[1] || '').toLowerCase();
-  // No favicon: their own initial, not the company's.
-  if (domain && !PERSONAL.test(domain) && !isOurs(email || `x@${domain}`)) return companyLogo(domain, p.name || email, size);
-  return h('span', { class: `avatar ${size > 30 ? 'big' : ''}` }, (p.name || email || '?')[0].toUpperCase());
+  if (who.domain) return companyLogo(who.domain, who.company, 32);
+  if (who.people.length) return avatar(who.people[0], true);
+  return h('span', { class: 'ent-ico', style: 'width:32px;height:32px' }, h('span', { html: ICON.calls, style: 'display:inline-grid;width:16px;height:16px' }));
 }
 
 // A title like "Closing call · 2:08 AM" next to the row's own 2:08 AM: show it once (the stored title is untouched).
@@ -128,29 +120,34 @@ function shownTitle(c) {
   return t.endsWith(tail) && t.length > tail.length ? t.slice(0, -tail.length) : t;
 }
 
-function callRows(meetings, { showOwner = true } = {}) {
+const howMany = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// plain: the meetings of one company or person: one line each, the day where the time is.
+function callRows(meetings, { showOwner = true, plain = false } = {}) {
   const out = [];
   let lastDay = null;
   for (const c of meetings) {
     const day = dayLabel(c.startedAt);
-    if (day !== lastDay) { out.push(h('div', { class: 'day-label' }, day)); lastDay = day; }
+    if (day !== lastDay && !plain) { out.push(h('div', { class: 'day-label' }, day)); lastDay = day; }
     const who = callWho(c);
     const sub = [who.company && !c.title?.toLowerCase().includes(who.company.toLowerCase()) ? who.company : null,
       who.people.length ? who.people.slice(0, 2).join(', ') + (who.people.length > 2 ? ` +${who.people.length - 2}` : '') : null,
       showOwner && c.mine === false && c.owner ? c.owner.split(' ')[0] : null].filter(Boolean).join(' · ');
     const liveNow = isLiveNow(c);
-    const row = h('button', { class: `call-item ${selectedCalls.has(c.id) ? 'selected' : ''}`, 'data-call': c.id,
+    const row = h('button', { class: `call-item ${plain ? 'plain' : ''} ${selectedCalls.has(c.id) ? 'selected' : ''}`, 'data-call': c.id,
       onclick: (e) => onCallClick(e, c.id, () => go(c.status === 'live' && c.mine === false ? { view: 'monitor', id: c.id } : { view: 'call', id: c.id })),
       oncontextmenu: (e) => callContextMenu(e, c) },
       // The icon turns into a select box on hover (or once anything is selected).
-      h('span', { class: 'ci-lead' }, callAvatar(c, who),
-        h('span', { class: 'ci-check', role: 'checkbox', title: 'Select', 'aria-label': 'Select', html: ICON.check,
+      h('span', { class: 'ci-lead' }, plain ? ico('calls') : callAvatar(c, who),
+        h('span', { class: 'ci-check', role: 'checkbox', 'aria-checked': String(selectedCalls.has(c.id)), title: 'Select', 'aria-label': 'Select', html: ICON.check,
           onmousedown: (e) => e.stopPropagation(),
           onclick: (e) => { e.stopPropagation(); e.preventDefault(); toggleSelected(c.id); } })),
       h('span', { class: 'ci-main' },
-        h('span', { class: 'ci-title' }, liveNow ? h('i', { class: 'live-dot' }) : null, c.outcome === 'won' || c.outcome === 'lost' ? h('span', { class: `oc-pill ${c.outcome}` }, c.outcome === 'won' ? 'Won' : 'Lost') : null, c.visibility === 'private' ? h('span', { class: 'lock inline', html: ICON.lock }) : null, shownTitle(c) || 'Untitled call'),
+        h('span', { class: 'ci-title' }, liveNow ? h('i', { class: 'live-dot' }) : null, h('span', { class: 'ci-name' }, shownTitle(c) || 'Untitled call'),
+          c.visibility === 'private' ? h('span', { class: 'lock', title: 'Only you can see this call', html: ICON.lock }) : null,
+          c.outcome === 'won' || c.outcome === 'lost' ? h('span', { class: `oc-pill ${c.outcome}` }, c.outcome === 'won' ? 'Won' : 'Lost') : null),
         sub ? h('span', { class: 'ci-sub' }, sub) : null),
-      h('span', { class: 'ci-time' }, timeOf(c.startedAt)),
+      h('span', { class: 'ci-time' }, plain ? agoText(c.startedAt, '') : timeOf(c.startedAt)),
       rowActions(c));
     if (authState.user && !isClientUser()) makeDraggable(row, 'call', c.id);
     out.push(row);
@@ -178,16 +175,19 @@ function demoCard() {
 
 async function playDemo() {
   const url = await call('demo:url');
-  if (!url) { alert('Couldn’t load the demo. Check you’re signed in and online.'); return; }
+  if (!url) { flashError('Couldn’t load the demo. Check you’re signed in and online.'); return; }
   try { localStorage.setItem('cue-demo-hidden', '1'); } catch {}
   // Plays inside the Cue window: full-screen video goes black in the desktop app.
-  const video = h('video', { src: url, controls: true, autoplay: true, playsinline: true, poster: 'assets/demo-poster.jpg', controlsList: 'nofullscreen noremoteplayback nodownload', disablePictureInPicture: true,
+  const video = h('video', { src: url, controls: true, autoplay: !document.hidden, playsinline: true, poster: 'assets/demo-poster.jpg', controlsList: 'nofullscreen noremoteplayback nodownload', disablePictureInPicture: true,
     ondblclick: (e) => e.preventDefault() });
   video.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); });
-  const close = () => { video.pause(); shade.remove(); removeEventListener('keydown', esc); };
+  // Closing Cue's window only hides it: the demo must not keep playing to nobody.
+  const hushed = () => { if (document.hidden) video.pause(); };
+  const close = () => { video.pause(); shade.remove(); removeEventListener('keydown', esc); document.removeEventListener('visibilitychange', hushed); };
+  document.addEventListener('visibilitychange', hushed);
   const esc = (e) => { if (e.key === 'Escape') close(); };
   const shade = h('div', { class: 'demo-shade', onclick: (e) => { if (e.target === shade) close(); } },
-    h('div', { class: 'demo-player' }, video, h('button', { class: 'demo-close', 'aria-label': 'Close', onclick: close }, '×')));
+    h('div', { class: 'demo-player' }, video, h('button', { class: 'demo-close', 'aria-label': 'Close', html: ICON.x, onclick: close })));
   document.body.append(shade);
   addEventListener('keydown', esc);
 }
@@ -198,11 +198,8 @@ async function liveNowSection() {
   const list = await call('team:live').catch(() => []);
   if (!list?.length) return null;
   return h('div', { class: 'live-now' },
-    h('div', { class: 'day-label' }, 'Live now'),
-    list.map((c) => h('button', { class: 'cu-row now', onclick: () => go({ view: 'monitor', id: c.id }) },
-      h('span', { class: 'cu-time' }, h('i', { class: 'live-dot' }), ` ${fmtDur(Date.now() - c.startedAt)}`),
-      h('span', { class: 'grow' }, h('b', {}, c.title || 'Call'), h('span', {}, [c.owner, c.presetName].filter(Boolean).join(' · '))),
-      h('span', { class: 'btn primary cu-go' }, 'Watch live'))));
+    h('h2', { class: 'day-label' }, 'Live now'),
+    h('div', { class: 'folder-list' }, list.map(liveRow))); // the same rows as on the Live page (team.js)
 }
 
 // The brief for a prospect meeting (written from Salesforce, the booking form, their website
@@ -253,9 +250,10 @@ function briefPanel(b, { when = '' } = {}) {
 // meeting opens its brief by itself, once: who they are is the first thing to read.
 let briefOpenedOnce = false;
 async function comingUp() {
-  const all = await call('calendar:upcoming');
+  const [all, cal] = await Promise.all([call('calendar:upcoming'), call('calendar:status').catch(() => null)]);
   const list = [...all.filter((e) => !e.team).slice(0, 6), ...all.filter((e) => e.team)].sort((a, b) => a.start - b.start);
-  if (!list.length) return null;
+  const old = staleCalendar(cal); // said even with no meetings to list: that is when one is most likely missing
+  if (!list.length) return old && h('div', { class: 'coming-up' }, h('div', { class: 'day-label' }, 'Coming up'), old);
   const next = list.find((e) => e.brief);
   const keyOf = (e) => e.brief?.id || `${e.start}|${e.title}`; // the brief's own id when there is one: it stays the same if the meeting moves
   if (next && !briefOpenedOnce) { briefOpenedOnce = true; openBriefs.add(keyOf(next)); }
@@ -264,7 +262,7 @@ async function comingUp() {
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const draws = [];
   const root = h('div', { class: `coming-up ${list.every((e) => e.team) ? 'all-team' : ''}` },
-    h('div', { class: 'day-label' }, 'Coming up'),
+    h('h2', { class: 'day-label' }, 'Coming up'), old,
     list.map((e, i) => {
       const live = !e.team && e.start - 5 * 60_000 <= now && now <= e.end;
       // Meetings on one day sit together: a new day starts after a gap, and the day is said
@@ -320,10 +318,10 @@ async function comingUp() {
             onclick: e.brief ? (ev) => { if (!ev.target.closest('button, a')) wrap.querySelector('.cu-bb')?.click(); } : null },
             h('span', { class: 'cu-time' }, live ? 'Now' : `${sameDay || dayLabel(e.start) === 'Today' ? '' : `${dayLabel(e.start)} `}${timeOf(e.start)}`),
             h('span', { class: 'grow' }, h('b', {}, name), sub ? h('span', { class: e.brief ? 'cu-sum' : '' }, sub) : null),
-            e.brief ? h('button', { class: `cu-bb ${openBriefs.has(key) ? 'on' : ''}`, 'aria-expanded': String(openBriefs.has(key)), 'aria-label': 'Brief', title: 'Where they’re at, who’s involved, the numbers and the plan for the call', html: ICON.chev, onclick: toggle }) : null,
-            e.presetName ? h('span', { class: 'cu-tpl', title: 'Template Cue will use' }, e.presetName.replace(/^Notes:\s*/, '')) : null,
-            e.team ? h('span', { class: 'cu-tpl cu-team', title: 'A teammate’s meeting: it isn’t on your calendar' }, 'Team') : null,
-            WEB || e.team ? null : h('button', { class: `btn cu-go ${live ? 'primary' : ''}`, onclick: async () => { await call('call:start', { presetId: e.presetId, calendarEvent: e }); go({ view: 'live' }); } }, 'Start')));
+            e.presetName ? h('span', { class: 'cu-tpl', title: 'Template Cue will use' }, presetLabel(e.presetName)) : null,
+            e.team ? h('span', { class: 'cu-tpl cu-team', title: e.host ? `On ${e.host}’s calendar, not yours` : 'A teammate’s meeting: it isn’t on your calendar' }, e.host || 'Team') : null,
+            WEB || e.team ? null : h('button', { class: `btn cu-go ${live ? 'primary' : ''}`, onclick: () => startCall({ presetId: e.presetId, calendarEvent: e }) }, 'Start'),
+            e.brief ? h('button', { class: `cu-bb ${openBriefs.has(key) ? 'on' : ''}`, 'aria-expanded': String(openBriefs.has(key)), 'aria-label': 'Brief', title: 'Where they’re at, who’s involved, the numbers and the plan for the call', html: ICON.chev, onclick: toggle }) : null));
         if (e.brief && openBriefs.has(key)) show(true, false);
       };
       draw();
@@ -358,10 +356,12 @@ async function instantTab(view, load, paint, sign = (d) => JSON.stringify(d)) {
   const memo = tabMemo.get(view);
   // Only when arriving from another page: a refresh of the page on screen just redraws if changed.
   if (memo && pageEnter) paint(memo.data);
+  const head = (...tools) => tabBar(view, ...tools);
+  if (!memo) showLoading('Loading…', head(view === 'home' ? null : h('span', { class: 'saved' }), searchBox('Search', () => {})), true); // the field is there at once, so nothing moves
   let data;
   try { data = await load(); } catch { data = null; }
   if (!fresh()) return;
-  if (data == null) { if (!memo) paint(null); return; }
+  if (data == null) { if (!memo) $view.replaceChildren(...head(), errorState(`${{ home: 'Your calls', companies: 'Companies', people: 'People', files: 'Files' }[view]} didn’t load`, NOT_LOADED, renderView)); return; }
   const sig = sign(data);
   tabMemo.set(view, { data, sig });
   if (memo && memo.sig === sig && $view.dataset.view === view) return; // what's on screen is already current
@@ -381,181 +381,212 @@ function warmTabs() {
   }).catch(() => {}))).finally(() => { warming = false; });
 }
 
+// Before the first call.
+const noCalls = () => empty(ICON.phone, 'No calls yet', 'Start a call and its notes show up here.', WEB
+  ? h('a', { class: 'btn', href: 'https://cue.synapsemfg.com/download', target: '_blank', rel: 'noopener' }, 'Get the desktop app')
+  : h('button', { class: 'btn', onclick: (e) => { e.stopPropagation(); menuOpen = true; renderStart().then(() => $start.querySelector('.menu button')?.focus()); } }, 'Start a call'));
+
 async function renderNotesTab() {
   const client = isClientUser();
   const load = async () => {
     const [all, , nudge, soon, liveNow, crmQueue] = await Promise.all([call('calls:list'), loadCompanyNames(),
       client || WEB ? null : calendarNudge(), client ? null : comingUp(), client ? null : liveNowSection(),
       client ? null : crmQueueSection().catch(() => null)]); // the admin's Mac: calls teammates asked to send to Salesforce (crm.js)
+    if (!all) return null;
     return { all, nudge, soon, liveNow, crmQueue };
   };
   const sign = (d) => JSON.stringify(d.all) + [d.nudge, d.soon, d.liveNow, d.crmQueue].map((n) => n?.outerHTML || '').join('|');
   await instantTab('home', load, (d) => {
-    if (!d) d = { all: [] };
-    const all = d.all || [];
+    const { all } = d;
+    d.soon?.syncBriefs?.();
+    const sections = d.liveNow || d.crmQueue || d.soon;
+    const above = h('div', { class: 'home-top' }, client ? null : demoCard(), d.liveNow, d.crmQueue, d.nudge, d.soon, sections ? h('h2', { class: 'day-label' }, 'Calls') : null);
     const list = h('div', { class: 'folder-list' });
     let searchSeq = 0;
     // Snippets come back with <b>…</b> around matches; everything else is escaped.
-    const snippetEl = (sn) => h('span', { class: 'snippet', html: esc(String(sn).replace(/[#*_`>]+/g, '').replace(/\s*\n\s*-?\s*/g, ' · ').replace(/^ · /, '')).replace(/&lt;b&gt;/g, '<mark>').replace(/&lt;\/b&gt;/g, '</mark>') });
+    const snippetEl = (sn) => h('span', { class: 'snippet', html: esc(String(sn).replace(/(<\/?b>)|[#*_`>]+/g, (m, tag) => tag || '').replace(/\s*\n\s*-?\s*/g, ' · ').replace(/^ · /, '')).replace(/&lt;b&gt;/g, '<mark>').replace(/&lt;\/b&gt;/g, '</mark>') });
+    const noMatch = () => empty(ICON.search, 'No calls match');
     const draw = (q) => {
-      const byTitle = all.filter((c) => match(q, c.title, c.owner, c.presetName));
-      list.replaceChildren(...(byTitle.length ? callRows(byTitle) : [h('div', { class: 'placeholder' }, q ? 'Searching notes and transcripts…' : 'No calls yet.')]));
-      if (!q || q.length < 3 || !authState.user) { if (q && !byTitle.length) list.replaceChildren(h('div', { class: 'placeholder' }, 'No calls match.')); return; }
       const seq = ++searchSeq;
+      above.hidden = !!q; // what matches comes right under the search field
+      const byTitle = all.filter((c) => match(q, c.title, c.owner, c.presetName));
+      const deeper = q.length >= 3 && authState.user;
+      list.replaceChildren(...(byTitle.length ? callRows(byTitle) : [!all.length ? noCalls() : deeper ? h('div', { class: 'placeholder' }, 'Searching notes and transcripts…') : noMatch()]));
+      if (!deeper) return;
       setTimeout(async () => {
         if (seq !== searchSeq) return;
-        const hits = (await call('calls:search', q)).filter((m) => !byTitle.some((c) => c.id === m.id));
+        const found = await call('calls:search', q).catch(() => null);
         if (seq !== searchSeq) return;
         const rows = byTitle.length ? callRows(byTitle) : [];
+        if (!found) return list.replaceChildren(...rows, errorState('The search didn’t work', NOT_LOADED, () => draw(q)));
+        const hits = found.filter((m) => !byTitle.some((c) => c.id === m.id));
         if (hits.length) {
-          rows.push(h('div', { class: 'group', style: 'padding-left:0' }, `Mentioned in ${hits.length} call${hits.length === 1 ? '' : 's'}`));
+          rows.push(h('div', { class: 'day-label' }, `Mentioned in ${howMany(hits.length, 'call')}`));
           for (const m of hits) rows.push(h('button', { class: 'folder-call', onclick: () => go({ view: 'call', id: m.id }) },
             h('span', { class: 'grow' }, h('b', {}, m.title || 'Untitled call'),
               h('span', {}, [m.owner, `${dayLabel(m.startedAt)} ${timeOf(m.startedAt)}`].filter(Boolean).join(' · ')),
               m.snippet ? snippetEl(m.snippet) : null)));
         }
-        list.replaceChildren(...(rows.length ? rows : [h('div', { class: 'placeholder' }, 'No calls match.')]));
+        list.replaceChildren(...(rows.length ? rows : [noMatch()]));
       }, 250);
     };
     draw('');
-    d.soon?.syncBriefs?.();
-    $view.replaceChildren(client ? h('h1', { class: 'page' }, 'Your calls') : tabBar('home'), client ? null : demoCard(), d.liveNow || null, d.crmQueue || null, d.nudge || null, d.soon || null,
-      h('div', { class: 'row tab-tools' }, searchBox('Search titles, people, notes and transcripts', draw)),
-      list);
+    $view.replaceChildren(...tabBar('home', all.length ? searchBox('Search titles, people, notes and transcripts', draw) : null), above, list);
   }, sign);
   setTimeout(warmTabs, 300); // the other tabs' lists, so switching to them is instant
 }
 
 // ---------------------------------------------------------------------------
-// Companies
+// Companies, people and files: one list each
 // ---------------------------------------------------------------------------
 
+// What the three share. The count and the rows follow the search field. more: what else stands in the head.
+function paintList(view, all, { one, many, search, fields, rows, none, how, noMatch }, more) {
+  const count = h('span', { class: 'saved' });
+  const list = h('div');
+  const draw = (q) => {
+    const shown = all.filter((x) => match(q, ...fields(x)));
+    count.textContent = howMany(shown.length, one, many);
+    list.replaceChildren(...(shown.length ? rows(shown) : [all.length ? empty(ICON.search, noMatch) : empty(ICON[TABS.find(([v]) => v === view)[2]], none, how)]));
+  };
+  draw('');
+  $view.replaceChildren(...tabBar(view, ...(all.length ? [count, searchBox(search, draw), more] : [])), list);
+}
+const FROM_CALLS = 'They appear after a call with somebody outside your team.';
+
 async function renderCompanies() {
-  if (!authState.user) { pageTicket(); return $view.replaceChildren(tabBar('companies'), h('div', { class: 'placeholder' }, 'Sign in to see companies.')); }
+  if (!authState.user) { pageTicket(); return $view.replaceChildren(...tabBar('companies'), h('div', { class: 'placeholder' }, 'Sign in to see companies.')); }
   return instantTab('companies', TAB_LOAD.companies, (all) => {
-    all = all || [];
-    const body = h('tbody');
-    const draw = (q) => body.replaceChildren(...all.filter((c) => match(q, c.name, c.domain)).map((c) => h('tr', { onclick: () => go({ view: 'company', id: c.domain }) },
-      h('td', {}, h('div', { class: 'ent' }, companyLogo(c.domain, c.name), h('span', {}, h('b', {}, c.name), h('small', {}, c.domain)))),
-      h('td', { class: 'num' }, c.people), h('td', { class: 'num' }, c.meetings), h('td', { class: 'dim' }, ago(c.last_met)))));
-    draw('');
-    const tidy = h('button', { class: 'link-btn', onclick: async () => {
-      tidy.textContent = 'Naming…'; tidy.disabled = true;
+    const more = dotsMenu(['Tidy names with AI', async () => {
+      const wait = h('span', { class: 'placeholder', role: 'status' }, h('span', { class: 'spin' }), 'Naming…');
+      more.replaceWith(wait);
       const r = await call('companies:aiNames');
-      if (!r.ok) alert(r.error);
-      renderCompanies();
-    } }, h('span', { html: ICON.pen, style: 'display:inline-grid;width:13px;height:13px;vertical-align:-2px;margin-right:4px' }), 'Tidy names with AI');
-    $view.replaceChildren(tabBar('companies'),
-      h('div', { class: 'row tab-tools' }, searchBox('Search companies', draw), h('span', { class: 'saved' }, `${all.length} companies`), tidy),
-      h('table', { class: 'ent-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Company'), h('th', { class: 'num' }, 'People'), h('th', { class: 'num' }, 'Meetings'), h('th', {}, 'Last met'))), body));
+      wait.replaceWith(more);
+      if (!r.ok) flashError(r.error);
+      else if (route.view === 'companies') renderCompanies();
+    }]);
+    paintList('companies', all, {
+      one: 'company', many: 'companies', search: 'Search companies', fields: (c) => [c.name, c.domain], none: 'No companies yet', how: FROM_CALLS, noMatch: 'No company matches',
+      rows: (list) => list.map((c) => h('button', { class: 'ent-row', onclick: () => go({ view: 'company', id: c.domain }) }, companyLogo(c.domain, c.name, 32),
+        h('span', { class: 'grow' }, h('b', {}, c.name), h('small', {}, c.domain, h('span', { class: 'wide' }, ` · ${howMany(c.people, 'person', 'people')} · ${howMany(c.meetings, 'meeting')}`))),
+        h('span', { class: 'when' }, agoText(c.last_met, '', false)))),
+    }, more);
   });
+}
+
+async function renderPeople() {
+  if (!authState.user) { pageTicket(); return $view.replaceChildren(...tabBar('people'), h('div', { class: 'placeholder' }, 'Sign in to see people.')); }
+  return instantTab('people', TAB_LOAD.people, (all) => paintList('people', all, {
+    one: 'person', many: 'people', search: 'Search people, emails or companies', fields: (p) => [p.name, p.email, p.company], none: 'No people yet', how: FROM_CALLS, noMatch: 'Nobody matches',
+    // The whole row opens the person; their name and their company are the buttons in it.
+    rows: (list) => list.map((p) => h('div', { class: 'ent-row person-row', onclick: () => go({ view: 'person', id: p.email }) }, avatar(p.name || p.email),
+      h('span', { class: 'who' }, h('button', { class: 'text-btn' }, p.name || p.email), p.title ? h('span', {}, p.title) : null),
+      h('span', { class: 'co' }, p.company ? h('button', { class: 'text-btn', onclick: (e) => { e.stopPropagation(); go({ view: 'company', id: p.domain }); } }, p.company) : null),
+      h('span', { class: 'mail', title: p.email }, p.email),
+      h('span', { class: 'when' }, agoText(p.last_met, '', false)))),
+  }));
+}
+
+async function renderFiles() {
+  if (!authState.user) { pageTicket(); return $view.replaceChildren(...tabBar('files'), h('div', { class: 'placeholder' }, 'Sign in to see files.')); }
+  return instantTab('files', TAB_LOAD.files, (all) => paintList('files', all, {
+    one: 'file', search: 'Search files', fields: (f) => [f.name, f.meetingTitle, f.uploader], none: 'No files yet', how: 'Attach files to a call and they show up here.', noMatch: 'No files match',
+    rows: (list) => [h('table', { class: 'ent-table files-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'wide' }, 'Call'), h('th', { class: 'wide' }, 'Added by'), h('th', { class: 'wide' }, 'Size'), h('th', {}, 'Added'), h('th'))),
+      h('tbody', {}, list.map((f) => h('tr', {},
+        h('td', {}, h('button', { class: 'text-btn', title: f.name, onclick: async () => { const r = await call('files:open', f.id); if (!r.ok) flashError(r.error); } }, ico('file'), f.name)),
+        h('td', { class: 'wide' }, f.meetingTitle ? h('button', { class: 'text-btn', title: f.meetingTitle, onclick: () => go({ view: 'call', id: f.meetingId }) }, f.meetingTitle) : null),
+        h('td', { class: 'wide' }, f.uploader), h('td', { class: 'wide' }, fmtSize(f.size)), h('td', {}, agoText(f.createdAt, '')),
+        h('td', { class: 'row-btns' }, h('button', { class: 'icon-btn', title: 'Delete', 'aria-label': `Delete ${f.name}`, html: ICON.trash, onclick: async () => {
+          if (!await askFirst({ title: `Delete ${f.name}?`, confirm: 'Delete', danger: true })) return;
+          const r = await call('files:delete', f.id); if (!r.ok) flashError(r.error);
+          renderFiles();
+        } }))))))],
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// One company, one person
+// ---------------------------------------------------------------------------
+
+// The head: a picture, the name (typed straight onto the page) and the address under it, then the facts in a row.
+const entHead = (picture, name, address, facts) => [
+  h('div', { class: 'page-head ent-head' }, picture, h('div', { class: 'page' }, name, h('div', { class: 'sub' }, address)), h('div', { class: 'actions' })),
+  h('dl', { class: 'facts' }, facts.map(([what, value]) => h('div', {}, h('dt', {}, what), h('dd', {}, value))))];
+const entPart = (cls, title, beside, ...body) => h('div', { class: `section ${cls}` }, h('div', { class: 'section-head' }, h('h2', {}, title), beside), body);
+const meetingsPart = (meetings) => entPart('ent-meet', 'Meetings', null, meetings.length ? h('div', { class: 'folder-list' }, callRows(meetings, { plain: true })) : h('div', { class: 'placeholder' }, 'No meetings yet.'));
+
+// Saves what is typed half a second after the last key. said: where "Saved" shows for a moment.
+const saveSoon = (send, said) => debounce(async (v) => {
+  const r = await send(v);
+  if (r?.ok === false) { flashError(r.error); return; }
+  if (said) { said.textContent = 'Saved'; setTimeout(() => { said.textContent = ''; }, 2000); }
+}, 500);
+function teamNotes(value, hint, send) {
+  const said = h('span', { class: 'saved', role: 'status' });
+  const save = saveSoon(send, said);
+  return entPart('', 'Team notes', said, h('textarea', { class: 'input', 'aria-label': 'Team notes', placeholder: hint, value: value || '', oninput: (e) => save(e.target.value) }));
 }
 
 async function renderCompany(domain) {
   const fresh = pageTicket();
-  $view.replaceChildren(h('div', { class: 'placeholder' }, h('span', { class: 'spin' }), 'Loading…'));
-  const c = await call('companies:get', domain);
+  const back = h('button', { class: 'link-btn back', onclick: () => go({ view: 'companies' }) }, ico('left'), 'Companies');
+  showLoading('Loading the company…', back);
+  const c = await call('companies:get', domain).catch(() => null);
   if (!fresh()) return;
-  if (!c) return go({ view: 'companies' });
-  const saveName = debounce((v) => call('companies:update', { domain, patch: { name: v } }), 500);
-  const saveNotes = debounce((v) => call('companies:update', { domain, patch: { notes: v } }), 500);
-  $view.replaceChildren(
-    h('button', { class: 'link-btn back', onclick: () => go({ view: 'companies' }) }, '‹ Companies'),
-    h('div', { class: 'folder-head' }, companyLogo(c.domain, c.name, 44),
-      h('input', { class: 'title-input', value: c.name || '', placeholder: 'Company name', oninput: (e) => saveName(e.target.value) })),
-    h('div', { class: 'meta', style: 'margin:-10px 0 18px' }, h('span', {}, c.domain), h('span', {}, `${c.meetings || 0} meetings`), c.last_met ? h('span', {}, `last met ${ago(c.last_met)}`) : null),
-    briefSection('company', domain, c.aiSummary, c.aiSummaryAt),
-    h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'People')),
-      h('div', { class: 'people-chips' }, (c.people || []).map((p) => h('button', { class: 'person-chip', onclick: () => go({ view: 'person', id: p.email }) },
-        h('span', { class: 'avatar' }, (p.name || p.email)[0].toUpperCase()), h('span', {}, h('b', {}, p.name), h('small', {}, `${p.meetings} meeting${p.meetings === 1 ? '' : 's'}`)))))),
-    h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Team notes')),
-      h('textarea', { class: 'notes', placeholder: 'Anything the team should know about them.', value: c.notes || '', oninput: (e) => saveNotes(e.target.value) })),
-    h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Meetings')), h('div', { class: 'folder-list' }, callRows(c.meetings || []))));
-}
-
-// ---------------------------------------------------------------------------
-// People
-// ---------------------------------------------------------------------------
-
-async function renderPeople() {
-  if (!authState.user) { pageTicket(); return $view.replaceChildren(tabBar('people'), h('div', { class: 'placeholder' }, 'Sign in to see people.')); }
-  return instantTab('people', TAB_LOAD.people, (all) => {
-    all = all || [];
-    const body = h('tbody');
-    const draw = (q) => body.replaceChildren(...all.filter((p) => match(q, p.name, p.email, p.company)).map((p) => h('tr', { onclick: () => go({ view: 'person', id: p.email }) },
-      h('td', {}, h('div', { class: 'ent' }, personIcon(p, 26), h('span', {}, h('b', {}, p.name), p.title ? h('small', {}, p.title) : null))),
-      h('td', {}, p.company ? h('span', { class: 'co-cell', onclick: (e) => { e.stopPropagation(); go({ view: 'company', id: p.domain }); } }, h('span', { class: 'link-like' }, p.company)) : h('span', { class: 'dim' }, '—')),
-      h('td', { class: 'dim' }, p.email), h('td', { class: 'num' }, p.meetings), h('td', { class: 'dim' }, ago(p.last_met)))));
-    draw('');
-    $view.replaceChildren(tabBar('people'),
-      h('div', { class: 'row tab-tools' }, searchBox('Search people, emails or companies', draw), h('span', { class: 'saved' }, `${all.length} people`)),
-      h('table', { class: 'ent-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Person'), h('th', {}, 'Company'), h('th', {}, 'Email'), h('th', { class: 'num' }, 'Meetings'), h('th', {}, 'Last met'))), body));
-  });
+  if (!c) { $view.replaceChildren(back, errorState(`${domain} didn’t load`, NOT_LOADED, () => renderCompany(domain))); return; }
+  const save = (patch) => call('companies:update', { domain, patch });
+  const saveName = saveSoon((name) => save({ name }));
+  const people = c.people || []; const meetings = c.meetings || [];
+  $view.replaceChildren(back,
+    ...entHead(companyLogo(c.domain, c.name, 32), h('input', { class: 'title-input', value: c.name || '', placeholder: 'Company name', oninput: (e) => saveName(e.target.value) }), c.domain,
+      [['People', people.length], ['Meetings', meetings.length], ['Last met', agoText(c.last_met, 'Not yet')]]),
+    h('div', { class: 'ent-cols' },
+      briefSection('company', domain, c.aiSummary, c.aiSummaryAt),
+      h('div', { class: 'ent-side' },
+        teamNotes(c.notes, 'Anything the team should know about them.', (notes) => save({ notes })),
+        people.length ? entPart('', 'People', null, ...people.map((p) => h('button', { class: 'ent-row', onclick: () => go({ view: 'person', id: p.email }) },
+          avatar(p.name || p.email), h('span', { class: 'grow' }, p.name || p.email), h('span', { class: 'when' }, howMany(p.meetings, 'meeting'))))) : null),
+      meetingsPart(meetings)));
 }
 
 async function renderPerson(email) {
   const fresh = pageTicket();
-  $view.replaceChildren(h('div', { class: 'placeholder' }, h('span', { class: 'spin' }), 'Loading…'));
-  const p = await call('people:get', email);
+  const back = h('button', { class: 'link-btn back', onclick: () => go({ view: 'people' }) }, ico('left'), 'People');
+  showLoading('Loading the person…', back);
+  const p = await call('people:get', email).catch(() => null);
   if (!fresh()) return;
-  if (!p) return go({ view: 'people' });
+  if (!p) { $view.replaceChildren(back, errorState(`${email} didn’t load`, NOT_LOADED, () => renderPerson(email))); return; }
   const save = (patch) => call('people:update', { email, patch });
-  const saveName = debounce((v) => save({ name: v }), 500);
-  const saveTitle = debounce((v) => save({ title: v }), 500);
-  const saveNotes = debounce((v) => save({ notes: v }), 500);
-  $view.replaceChildren(
-    h('button', { class: 'link-btn back', onclick: () => go({ view: 'people' }) }, '‹ People'),
-    h('div', { class: 'folder-head' }, personIcon({ ...p, email }, 44),
-      h('input', { class: 'title-input', value: p.name || '', placeholder: 'Name', oninput: (e) => saveName(e.target.value) })),
-    h('div', { class: 'meta', style: 'margin:-10px 0 18px' },
-      h('input', { class: 'inline-input', value: p.title || '', placeholder: 'Add a title (e.g. Owner)', oninput: (e) => saveTitle(e.target.value) }),
-      p.company ? h('button', { class: 'chip co-chip', onclick: () => go({ view: 'company', id: p.domain }) }, companyLogo(p.domain, p.company, 14), p.company) : null,
-      h('span', {}, email), h('span', {}, `${p.meetings || 0} meetings`), p.last_met ? h('span', {}, `last met ${ago(p.last_met)}`) : null),
-    briefSection('person', email, p.aiSummary, p.aiSummaryAt),
-    h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Team notes')),
-      h('textarea', { class: 'notes', placeholder: 'Anything to remember for the next call.', value: p.notes || '', oninput: (e) => saveNotes(e.target.value) })),
-    h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Meetings')), h('div', { class: 'folder-list' }, callRows(p.meetings || []))));
+  const saveName = saveSoon((name) => save({ name }));
+  const saveTitle = saveSoon((title) => save({ title }));
+  const meetings = p.meetings || [];
+  $view.replaceChildren(back,
+    ...entHead(avatar(p.name || email, true), h('input', { class: 'title-input', value: p.name || '', placeholder: 'Name', oninput: (e) => saveName(e.target.value) }), email,
+      [['Title', h('input', { class: 'inline-input', value: p.title || '', 'aria-label': 'Title', placeholder: 'Add a title (e.g. Owner)', oninput: (e) => saveTitle(e.target.value) })],
+        ...(p.company ? [['Company', h('button', { class: 'text-btn', onclick: () => go({ view: 'company', id: p.domain }) }, companyLogo(p.domain, p.company, 16), p.company)]] : []),
+        ['Meetings', meetings.length], ['Last met', agoText(p.last_met, 'Not yet')]]),
+    h('div', { class: 'ent-cols' },
+      briefSection('person', email, p.aiSummary, p.aiSummaryAt),
+      h('div', { class: 'ent-side' }, teamNotes(p.notes, 'Anything to remember for the next call.', (notes) => save({ notes }))),
+      meetingsPart(meetings)));
 }
 
 // "What we know" written by Claude from their meetings.
 function briefSection(kind, id, text, at) {
   const body = h('div', { class: 'md brief' }, text ? h('div', { html: renderMd(text) }) : h('div', { class: 'placeholder' }, 'No brief yet. Claude can write one from the notes of their meetings.'));
+  const label = h('span', {}, text ? 'Refresh' : 'Write brief');
   const btn = h('button', { class: 'link-btn', onclick: async () => {
-    btn.textContent = 'Writing…'; btn.disabled = true;
+    const was = label.textContent;
+    label.textContent = 'Writing…'; btn.disabled = true;
     const r = await call('entity:summarize', { kind, id });
-    btn.disabled = false; btn.textContent = 'Refresh';
-    if (!r.ok) { alert(r.error); return; }
+    btn.disabled = false; label.textContent = r.ok ? 'Refresh' : was;
+    if (!r.ok) { flashError(r.error); return; }
     body.replaceChildren(h('div', { html: renderMd(r.text) }));
-    stamp.textContent = 'updated just now';
-  } }, h('span', { html: ICON.pen, style: 'display:inline-grid;width:13px;height:13px;vertical-align:-2px;margin-right:4px' }), text ? 'Refresh' : 'Write brief');
-  const stamp = h('span', { class: 'saved' }, at ? `updated ${ago(at)}` : '');
-  return h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'What we know'), stamp, btn), body);
-}
-
-// ---------------------------------------------------------------------------
-// Files
-// ---------------------------------------------------------------------------
-
-function fileRows(files, { showCall = true, onChange } = {}) {
-  return files.map((f) => h('div', { class: 'file-row' },
-    h('span', { class: 'file-ico', html: ICON.filesTab }),
-    h('button', { class: 'grow file-name', onclick: async () => { const r = await call('files:open', f.id); if (!r.ok) alert(r.error); } }, h('b', {}, f.name),
-      h('span', {}, [showCall && f.meetingTitle ? f.meetingTitle : null, f.uploader, fmtSize(f.size), ago(f.createdAt)].filter(Boolean).join(' · '))),
-    h('button', { class: 'link-btn danger', onclick: async () => { if (!confirm(`Delete ${f.name}?`)) return; const r = await call('files:delete', f.id); if (!r.ok) alert(r.error); onChange && onChange(); } }, 'Delete')));
-}
-
-async function renderFiles() {
-  if (!authState.user) { pageTicket(); return $view.replaceChildren(tabBar('files'), h('div', { class: 'placeholder' }, 'Sign in to see files.')); }
-  return instantTab('files', TAB_LOAD.files, (all) => {
-    all = all || [];
-    const list = h('div', { class: 'file-list' });
-    const draw = (q) => {
-      const shown = all.filter((f) => match(q, f.name, f.meetingTitle, f.uploader));
-      list.replaceChildren(...(shown.length ? fileRows(shown, { onChange: renderFiles }) : [h('div', { class: 'placeholder' }, all.length ? 'No files match.' : 'No files yet. Attach files to a call (open the call, then "Attach files" or drop them on it).')]));
-    };
-    draw('');
-    $view.replaceChildren(tabBar('files'), h('div', { class: 'row tab-tools' }, searchBox('Search files', draw), h('span', { class: 'saved' }, `${all.length} files`)), list);
-  });
+    stamp.textContent = 'Updated just now';
+  } }, ico(text ? 'refresh' : 'pen'), label);
+  const stamp = h('span', { class: 'saved' }, at ? `Updated ${agoText(at)}` : '');
+  return entPart('ent-know', 'What we know', [stamp, btn], body);
 }
 
 // ---------------------------------------------------------------------------
@@ -569,17 +600,21 @@ async function renderSpace(id) {
   const sp = id === 'mine' ? { id, name: 'My notes' } : id === 'team' ? { id, name: 'Team' } : id === 'clients' ? { id, name: 'Clients' } : spacesCache.find((x) => x.id === id);
   if (!sp) return go({ view: 'home' });
   const folders = typeof topFolders === 'function' ? topFolders(id) : [];
-  const meetings = id === 'mine' || id === 'team' || id === 'clients' ? await call('spaces:meetings', id) : [];
   const sub = id === 'mine' ? 'Only you can see these: calls you recorded and your private folders.' : id === 'team' ? 'Shared with the whole team.' : id === 'clients' ? 'Calls recorded by people at your clients with Cue for clients. Each client only sees their own.' : 'A shared space for its own folders.';
+  const head = [
+    h('div', { class: 'page-head folder-head' },
+      h('span', { class: 'big-icon' }, id === 'mine' ? h('span', { class: 'lock-ico big', html: ICON.lock }) : id === 'team' || id === 'clients' ? h('span', { class: 'lock-ico big', html: id === 'team' ? ICON.team : ICON.companyTab }) : (cueIcon(sp.icon, 32) || h('span', { class: 'space-letter big' }, sp.name[0].toUpperCase()))),
+      h('h1', { class: 'page' }, sp.name)),
+    h('p', { class: 'sub' }, sub)];
+  showLoading('Loading the space…', head, true);
+  const builtIn = id === 'mine' || id === 'team' || id === 'clients'; // the other spaces hold folders only
+  const meetings = builtIn ? await call('spaces:meetings', id).catch(() => null) : [];
   if (!fresh()) return;
-  $view.replaceChildren(
-    h('div', { class: 'folder-head' },
-      h('span', { class: 'big-icon' }, id === 'mine' ? h('span', { class: 'lock-ico big', html: ICON.lock }) : id === 'team' ? h('img', { src: 'assets/logo.svg', style: 'width:30px;height:30px;border-radius:8px' }) : (cueIcon(id === 'clients' ? 'handshake' : sp.icon, 30) || h('span', { class: 'space-letter big' }, sp.name[0].toUpperCase()))),
-      h('h1', { class: 'page', style: 'margin:0' }, sp.name)),
-    h('p', { class: 'sub', style: 'margin-top:-8px' }, sub),
+  if (!meetings) { $view.replaceChildren(...head, errorState('This space didn’t load', NOT_LOADED, () => renderSpace(id))); return; }
+  $view.replaceChildren(...head,
     folders.length ? h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Folders')),
       h('div', { class: 'folder-cards' }, folders.map((f) => h('button', { class: 'folder-card', onclick: () => go({ view: 'folder', id: f.id }) }, folderIcon(f, 18), h('span', { class: 'grow' }, f.name), f.count ? h('span', { class: 'n' }, f.count) : null)))) : null,
-    id === 'mine' || id === 'team' ? h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Calls')),
-      meetings.length ? h('div', { class: 'folder-list' }, callRows(meetings, { showOwner: id === 'team' })) : h('div', { class: 'placeholder' }, 'Nothing here yet.')) : null,
-    !folders.length && id !== 'mine' && id !== 'team' ? h('div', { class: 'placeholder' }, 'No folders yet. Use ⋯ → New folder next to this space in the sidebar, or drag folders onto it.') : null);
+    !builtIn ? (folders.length ? null : empty(ICON.folder, 'No folders yet', 'Make one here, or drag a folder onto this space in the side menu.', h('button', { class: 'btn', onclick: () => newFolder(id) }, ico('plus'), 'New folder')))
+      : meetings.length ? h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Calls')), h('div', { class: 'folder-list' }, callRows(meetings, { showOwner: id !== 'mine' })))
+        : empty(ICON.calls, 'Nothing here yet', id === 'clients' ? 'Calls your clients record show up here.' : 'Calls show up here once they are recorded.'));
 }

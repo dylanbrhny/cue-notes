@@ -188,6 +188,6 @@ async function crmQueueSection() {
     h('div', { class: 'day-label' }, `To send to Salesforce · ${list.length}`),
     list.map((r) => h('button', { class: 'cu-row', onclick: () => go({ view: 'call', id: r.callId, crm: true }) },
       h('span', { class: 'cu-time' }, crmDay(r.startedAt)),
-      h('span', { class: 'grow' }, h('b', {}, r.title || 'Untitled call'), h('span', {}, `${(r.by || []).join(', ') || 'A teammate'} asked ${ago(r.at)}`)),
+      h('span', { class: 'grow' }, h('b', {}, r.title || 'Untitled call'), h('span', {}, `${(r.by || []).join(', ') || 'A teammate'} asked ${agoText(r.at)}`)),
       h('span', { class: 'btn cu-go' }, 'Review'))));
 }

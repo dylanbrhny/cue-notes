@@ -7,7 +7,11 @@ const selectedCalls = new Set();
 let lastSelected = null;
 
 function paintSelection() {
-  document.querySelectorAll('.call-item[data-call]').forEach((el) => el.classList.toggle('selected', selectedCalls.has(el.dataset.call)));
+  document.querySelectorAll('.call-item[data-call]').forEach((el) => {
+    const on = selectedCalls.has(el.dataset.call);
+    el.classList.toggle('selected', on);
+    el.querySelector('.ci-check').setAttribute('aria-checked', String(on));
+  });
   document.body.classList.toggle('has-selection', selectedCalls.size > 0);
   drawSelBar();
 }
@@ -45,28 +49,34 @@ function dragBadge(e, n) {
   setTimeout(() => b.remove(), 0);
 }
 
-// A small bar while calls are selected.
+// While calls are picked: the bar at the right of the page's name, with what you can do to all of them.
 let selBar = null;
 function drawSelBar() {
   if (!selectedCalls.size) { selBar?.remove(); selBar = null; return; }
   const folders = (typeof foldersCache !== 'undefined' ? foldersCache : []) || [];
-  const move = h('select', { class: 'chip-select', onchange: async (e) => {
+  const move = h('select', { class: 'chip-select', 'aria-label': 'Move to a folder', onchange: async (e) => {
     const target = e.target.value; if (!target) return;
     const ids = [...selectedCalls];
-    for (const id of ids) { const r = await call('calls:move', { id, folderId: target === '__none' ? null : target }); if (!r.ok) { alert(r.error); break; } }
+    for (const id of ids) { const r = await call('calls:move', { id, folderId: target === '__none' ? null : target }); if (!r.ok) { flashError(r.error); break; } }
     clearSelection(); renderFolders(); renderList(); renderView();
   } }, h('option', { value: '' }, 'Move to…'), h('option', { value: '__none' }, 'No folder'),
     folders.map((f) => h('option', { value: f.id }, typeof folderPath === 'function' ? folderPath(f.id) : f.name)));
-  const bar = h('div', { class: 'sel-bar' },
-    h('b', {}, `${selectedCalls.size} call${selectedCalls.size === 1 ? '' : 's'} selected`),
+  const away = route.view !== 'archive'; // the Archive page puts them back
+  const box = h('input', { type: 'checkbox', title: 'Clear selection', 'aria-label': 'Clear selection', onchange: clearSelection });
+  box.indeterminate = true; // some of the page's calls, so a dash
+  const bar = h('div', { class: 'pick-bar' },
+    box, h('span', { role: 'status' }, `${selectedCalls.size} selected`),
     h('button', { class: 'link-btn', onclick: () => { document.querySelectorAll('#view .call-item[data-call]').forEach((el) => selectedCalls.add(el.dataset.call)); paintSelection(); } }, 'Select all'),
-    move,
-    h('button', { class: 'link-btn', onclick: () => archiveCalls([...selectedCalls], route.view !== 'archive') }, route.view === 'archive' ? 'Unarchive' : 'Archive'),
-    h('button', { class: 'link-btn danger', onclick: () => trashCalls([...selectedCalls]) }, 'Delete'),
-    h('button', { class: 'link-btn', onclick: clearSelection }, 'Clear'));
-  if (selBar) selBar.replaceWith(bar); else document.body.append(bar);
+    iconBtn(away ? 'archive' : 'unarchive', away ? 'Archive' : 'Unarchive', () => archiveCalls([...selectedCalls], away)),
+    iconBtn('trash', 'Move to Trash', () => trashCalls([...selectedCalls])),
+    move);
+  const head = $view.querySelector('.page-head');
+  const actions = head?.querySelector('.actions');
+  if (selBar?.isConnected) selBar.replaceWith(bar); else if (head && !actions) head.append(bar); else (actions || $view).prepend(bar);
   selBar = bar;
 }
+// A redraw of the page takes the bar away with the old head.
+new MutationObserver(() => { if (selectedCalls.size && !selBar?.isConnected) drawSelBar(); }).observe(document.getElementById('view'), { childList: true });
 
 // Box selection over empty space in the main area.
 window.addEventListener('DOMContentLoaded', () => {
@@ -74,8 +84,8 @@ window.addEventListener('DOMContentLoaded', () => {
   let box = null; let start = null; let base = null; let moved = false;
   main.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    if (e.target.closest('.call-item, button, a, input, select, textarea, [contenteditable="true"], .notepad, .ask, details, label')) return;
-    if (!main.querySelector('.call-item')) return;
+    if (!main.querySelector('.call-item[data-call]')) return;
+    if (e.target.closest('.call-item, .pick-bar, button, a, input, select, textarea, [contenteditable="true"], .notepad, .ask, details, label')) return;
     start = { x: e.clientX, y: e.clientY }; moved = false;
     base = e.metaKey || e.ctrlKey || e.shiftKey ? new Set(selectedCalls) : new Set();
   });
@@ -101,7 +111,7 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') clearSelection();
-    // Delete / Backspace moves the selected calls to Deleted (Undo is offered).
+    // Delete / Backspace moves the selected calls to the Trash (Undo is offered).
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedCalls.size && !e.target.closest('input, textarea, select, [contenteditable="true"]')) {
       e.preventDefault();
       trashCalls([...selectedCalls]);

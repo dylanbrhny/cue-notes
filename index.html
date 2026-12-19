@@ -1,18 +1,31 @@
 <!doctype html>
-<html>
+<html class="web">
 <head>
 <meta name="robots" content="noindex, nofollow">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" href="assets/icon.png">
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https://vnukfvbmimakiotsanjv.supabase.co; font-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self' https://vnukfvbmimakiotsanjv.supabase.co wss://vnukfvbmimakiotsanjv.supabase.co https://api.anthropic.com https://api.elevenlabs.io wss://api.elevenlabs.io">
 <title>Cue</title>
-<link rel="stylesheet" href="theme.css?v=6b412d08e5">
-<link rel="stylesheet" href="app.css?v=2ee0f86f78">
+<link rel="stylesheet" href="theme.css?v=2d2e09e074">
+<link rel="stylesheet" href="app.css?v=887ca52e45">
 </head>
 <body>
+  <div class="mobile-bar">
+    <button class="icon-btn" id="menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="side"></button>
+    <span class="cue-mark"></span>
+    <span class="mobile-title" id="mobile-title">Cue</span>
+    <button class="icon-btn" id="bar-search" aria-label="Search"></button>
+    <button class="icon-btn" id="bar-ask" aria-label="Ask Cue"></button>
+  </div>
   <aside id="side">
     <div class="drag"></div>
+    <div class="brand"><span class="cue-mark"></span>Cue</div>
+    <div class="side-search" id="side-search">
+      <span class="ico"></span>
+      <input id="side-find" type="search" placeholder="Search" aria-label="Search calls, notes and transcripts" title="Search titles, people, notes and transcripts" spellcheck="false">
+      <span class="kbd"></span>
+    </div>
     <div class="start-wrap" id="start-wrap"></div>
     <nav id="nav"></nav>
     <div id="team-live"></div>
@@ -22,25 +35,27 @@
     <nav id="foot-nav"></nav>
     <div id="account" class="account"></div>
   </aside>
+  <div class="side-scrim" id="side-scrim"></div>
   <main id="main">
     <div class="drag top"></div>
     <div id="view"></div>
   </main>
-  <script src="config.js?v=61b162bd1f"></script>
-  <script src="bridge.js?v=bfe050e65f"></script>
+  <nav class="bottom-bar" id="bottom-bar" aria-label="Main"></nav>
+  <script src="config.js?v=d1b44e4bef"></script>
+  <script src="bridge.js?v=142c612e0e"></script>
   <script src="vendor/marked.umd.js?v=84c632e5fe"></script>
   <script src="md.js?v=c151c622ff"></script>
-  <script src="app.js?v=6b68af725e"></script>
+  <script src="app.js?v=945a5720d1"></script>
   <script src="icons.js?v=2a5c8e4190"></script>
   <script src="icon-picker.js?v=87148ddda8"></script>
-  <script src="team.js?v=fcb7376db9"></script>
-  <script src="directory.js?v=dc0a45e3fa"></script>
-  <script src="notepad.js?v=af97584d3f"></script>
-  <script src="ask.js?v=87603719d3"></script>
-  <script src="select.js?v=a0bef7af9b"></script>
-  <script src="viewas.js?v=77820c563b"></script>
-  <script src="grade.js?v=20830c370f"></script>
-  <script src="learn.js?v=0dfaf365d4"></script>
-  <script src="crm.js?v=80deb63e0e"></script>
+  <script src="team.js?v=fbc1dc344a"></script>
+  <script src="directory.js?v=8348bfbd2e"></script>
+  <script src="notepad.js?v=defb208457"></script>
+  <script src="ask.js?v=3ec8302986"></script>
+  <script src="select.js?v=af03a8be1f"></script>
+  <script src="viewas.js?v=f94cc2676b"></script>
+  <script src="grade.js?v=6a0f05a142"></script>
+  <script src="learn.js?v=c2d1c35180"></script>
+  <script src="crm.js?v=16aa5478a1"></script>
 </body>
 </html>

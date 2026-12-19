@@ -204,7 +204,7 @@ document.addEventListener('copy', (e) => {
   box.querySelectorAll('*').forEach((el) => {
     for (const a of [...el.attributes]) if (!((el.tagName === 'A' && a.name === 'href') || (el.tagName === 'INPUT' && (a.name === 'type' || a.name === 'checked')) || (el.tagName === 'OL' && a.name === 'start'))) el.removeAttribute(a.name);
   });
-  box.querySelectorAll('button, svg, .np-tabs, .ask-foot, .askp-foot').forEach((el) => el.remove());
+  box.querySelectorAll('button, svg, .np-tabs, .askp-foot, .askp-steps').forEach((el) => el.remove());
   const text = plainText(box);
   if (!text.trim()) return;
   e.preventDefault();
@@ -284,7 +284,7 @@ function flowInto(live, fresh, mark) {
 // already shown before the page was drawn again).
 function notesFlowView(mode, label = 'Writing notes') {
   const doc = h('div', { class: 'notepad md np-flow' });
-  const wrap = h('div', { class: 'notepad-wrap' }, h('div', { class: 'placeholder' }, h('span', { class: 'spin' }), `${label}…`));
+  const wrap = h('div', { class: 'notepad-wrap' }, h('div', { class: 'banner' }, h('span', { class: 'spin' }), `${label}…`));
   let started = false;
   wrap.flow = (text, { quiet = false } = {}) => {
     const md = flowText(text, mode);
@@ -362,7 +362,7 @@ function notepad(c, { onSaved, extra = null, transcript = null, names } = {}) {
       }
       count.textContent = q ? `${hits} line${hits === 1 ? '' : 's'}` : '';
     };
-    const input = h('input', { class: 'input search np-find', type: 'search', placeholder: 'Find in transcript', value: find, oninput: (e) => { find = e.target.value; apply(); } });
+    const input = searchField('Find in transcript', { class: 'np-find', value: find, oninput: (e) => { find = e.target.value; apply(); } });
     apply();
     return h('div', { class: 'np-transcript' }, h('div', { class: 'row np-find-row' }, input, count), transcript);
   }
@@ -423,7 +423,7 @@ function notepad(c, { onSaved, extra = null, transcript = null, names } = {}) {
       editor.addEventListener('blur', flush);
       wrap.replaceChildren(tabs, editor);
     } else {
-      const ta = h('textarea', { class: 'notes notepad-raw', placeholder: 'Your notes. Type as you go; after the call the AI writes the rest around them.', value: c.myNotes || '', oninput: (e) => { c.myNotes = e.target.value; saveMine(e.target.value); }, onblur: flush });
+      const ta = h('textarea', { class: 'notes notepad-raw', placeholder: c.status === 'live' ? 'Your notes. Type as you go; after the call the AI writes the rest around them.' : 'Add your own notes.', value: c.myNotes || '', oninput: (e) => { c.myNotes = e.target.value; saveMine(e.target.value); }, onblur: flush });
       wrap.replaceChildren(tabs, ta);
     }
   }

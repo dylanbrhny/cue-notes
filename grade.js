@@ -16,10 +16,16 @@ const fromLocalInput = (v) => { const t = new Date(v).getTime(); return Number.i
 const recordingSize = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1024 ** 2))} MB`);
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || '';
 
-function presetSelect(presets, value, onchange) {
-  return h('select', { class: 'input', onchange: (e) => onchange(e.target.value) },
-    presets.map((p) => h('option', { value: p.id, selected: p.id === value }, `${p.name} · ${p.beats} beat${p.beats === 1 ? '' : 's'}`)));
+function presetField(presets, value, onchange) {
+  const beats = h('span', {});
+  const tell = (id) => { const n = presets.find((p) => p.id === id)?.beats; beats.textContent = `${n} beat${n === 1 ? '' : 's'}. `; };
+  tell(value);
+  return field('Coaching preset', h('select', { class: 'input', onchange: (e) => { tell(e.target.value); onchange(e.target.value); } },
+    presets.map((p) => h('option', { value: p.id, selected: p.id === value }, p.name))),
+  [beats, 'Every beat counts: a call graded afterwards has nothing marked “not for this call”.']);
 }
+// What went wrong, just above the buttons.
+const gradeError = () => h('div', { class: 'form-error grade-msg', role: 'alert' });
 
 // Every voice that is the rep gets a tick: speaker separation can split one person into two.
 // labelName turns a stored label into words ('them' is the other side of a Cue recording).
@@ -44,7 +50,7 @@ const working = (text) => h('div', { class: 'panel grade-working' }, h('div', { 
 
 // After a grade: open the call, with what happened to the focus habit on top of it.
 function openGraded(r) {
-  gradeNote = { id: r.id, text: [r.total ? `Graded: ${r.done}/${r.total} beats.` : 'Graded.', r.note].filter(Boolean).join(' ') };
+  gradeNote = { id: r.id, text: [r.total ? `Graded: ${[`${r.done}/${r.total} beats`, r.asked ? `${r.asked} asked, they didn’t say` : '', r.partly ? `${r.partly} partly` : '', r.missed ? `${r.missed} missed` : ''].filter(Boolean).join(' · ')}.` : 'Graded.', r.note].filter(Boolean).join(' ') };
   renderList();
   go({ view: 'call', id: r.id });
 }
@@ -56,7 +62,7 @@ async function renderAdd() {
   const info = await call('add:info');
   if (!fresh()) return;
   const head = [h('h1', { class: 'page' }, 'Add a call to grade'),
-    h('p', { class: 'sub' }, 'For a call Cue didn’t record: upload the recording or paste its transcript. Cue grades it against a coaching preset with the same strict check as a live call, writes the coaching notes, and counts it for the rep.')];
+    h('p', { class: 'sub' }, 'For a call Cue didn’t record: upload the recording or paste its transcript. Cue grades it against a coaching preset the same way as a live call, writes the coaching notes, and counts it for the rep.')];
   if (info?.blocked || !(info?.presets || []).length) {
     $view.replaceChildren(...head, h('div', { class: 'banner warn' }, info?.blocked || 'There’s no coaching preset to grade with yet. Add one under Presets.'));
     return;
@@ -66,8 +72,8 @@ async function renderAdd() {
   if (!info.presets.some((p) => p.id === d.presetId)) d.presetId = info.presetId;
   const team = info.team || [];
   const repName = () => (team.find((m) => m.id === d.ownerId) || me).name || '';
-  const msg = h('div', { class: 'grade-msg' });
-  const fail = (text) => msg.replaceChildren(text ? h('div', { class: 'banner warn' }, text) : '');
+  const msg = gradeError();
+  const fail = (text) => { msg.textContent = text; };
   const body = h('div');
 
   const step1 = () => {
@@ -122,11 +128,12 @@ async function renderAdd() {
     body.replaceChildren(h('div', { class: 'panel' },
       field('What you have', sourcePick),
       sourceField,
-      field('Coaching preset', presetSelect(info.presets, d.presetId, (v) => { d.presetId = v; }), 'Every beat counts: a call graded afterwards has nothing marked “not for this call”.'),
+      presetField(info.presets, d.presetId, (v) => { d.presetId = v; }),
       team.length > 1 ? field('Who ran the call', h('select', { class: 'input', onchange: (e) => { d.ownerId = e.target.value; } },
         team.map((m) => h('option', { value: m.id, selected: m.id === d.ownerId }, m.id === me.id ? `${m.name} (you)` : m.name))), 'The call counts for this person.') : null,
       h('div', { class: 'field' }, h('label', {}, 'When it started'), whenInput, whenHint),
       field('Title', h('input', { type: 'text', value: d.title, placeholder: 'Cue names it from the notes', oninput: (e) => { d.title = e.target.value; } })),
+      msg,
       h('div', { class: 'row grade-actions' }, next)));
     setNext();
   };
@@ -160,7 +167,7 @@ async function renderAdd() {
       const minutes = length ? length.value() : null;
       const r = await call('add:save', { addId: prep.addId, presetId: d.presetId, rep, startedAt: d.startedAt, durationMs: minutes, title: d.title, ownerId: d.ownerId });
       if (r?.ok) { addDraft = null; if (fresh()) openGraded(r); else renderList(); return; }
-      if (r?.saved) { addDraft = null; alert(r.error); renderList(); if (fresh()) go({ view: 'call', id: r.id }); return; }
+      if (r?.saved) { addDraft = null; flashError(r.error); renderList(); if (fresh()) go({ view: 'call', id: r.id }); return; }
       if (!fresh()) return;
       if (/expired/.test(r?.error || '')) { d.prep = null; step1(); fail(r.error); return; } // the upload has to be read again
       step2(prep, { rep, minutes });
@@ -174,11 +181,12 @@ async function renderAdd() {
         : `Tick every name that is ${who}. Only what ${who} said counts toward the beats.`),
       picker.el,
       length ? length.el : h('p', { class: 'grade-hint' }, `Length: ${fmtDur(prep.lengthMs)}.`),
+      msg,
       h('div', { class: 'row grade-actions' },
-        h('button', { class: 'btn', type: 'button', onclick: () => step1() }, 'Back'), go2)));
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => step1() }, 'Back'), go2)));
   };
 
-  $view.replaceChildren(...head, msg, body);
+  $view.replaceChildren(...head, body);
   step1();
 }
 
@@ -188,7 +196,7 @@ async function renderGrade(id) {
   const fresh = pageTicket();
   const info = await call('grade:info', id);
   if (!fresh()) return;
-  const back = h('button', { class: 'btn', type: 'button', onclick: () => go({ view: 'call', id }) }, 'Back to the call');
+  const back = h('button', { class: 'btn ghost', type: 'button', onclick: () => go({ view: 'call', id }) }, 'Back to the call');
   const c = info?.call;
   const head = [h('h1', { class: 'page' }, 'Grade this call'),
     c ? h('p', { class: 'sub' }, `${c.title || 'Untitled call'} · ${new Date(c.startedAt).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${timeOf(c.startedAt)}`) : null];
@@ -202,8 +210,8 @@ async function renderGrade(id) {
   }
   let presetId = info.presetId;
   const who = firstName(c.owner) || 'the rep';
-  const msg = h('div', { class: 'grade-msg' });
-  const fail = (text) => msg.replaceChildren(text ? h('div', { class: 'banner warn' }, text) : '');
+  const msg = gradeError();
+  const fail = (text) => { msg.textContent = text; };
   const picker = info.speakers ? speakerPicker(info.speakers, info.guess, (l) => (l === 'them' ? 'Them (the other side)' : l)) : null;
   // Calls imported from Granola have no length.
   const length = c.durationMs ? null : minutesField('How long the call was (minutes)', info.lengthMs || info.estimateMs,
@@ -211,9 +219,10 @@ async function renderGrade(id) {
   const body = h('div');
   const draw = () => body.replaceChildren(h('div', { class: 'panel' },
     h('p', { class: 'grade-hint' }, 'Grading turns this into a coaching call: the notes are written again as coaching notes, with the checklist and what was missed. Notes you typed yourself stay; edits you made to the AI notes are replaced.'),
-    field('Coaching preset', presetSelect(info.presets, presetId, (v) => { presetId = v; }), 'Every beat counts: a call graded afterwards has nothing marked “not for this call”.'),
+    presetField(info.presets, presetId, (v) => { presetId = v; }),
     picker ? field(`Which speaker is ${who}?`, picker.el, `Tick every name that is ${who}. Only what ${who} said counts toward the beats.`) : null,
     length ? length.el : null,
+    msg,
     h('div', { class: 'row grade-actions' }, back, h('button', { class: 'btn primary', type: 'button', onclick: run }, 'Grade the call'))));
   const run = async () => {
     const rep = picker ? picker.value() : null;
@@ -228,6 +237,6 @@ async function renderGrade(id) {
     if (!fresh()) return;
     draw(); fail(r?.error || 'The call wasn’t graded. Try again.');
   };
-  $view.replaceChildren(...head, msg, body);
+  $view.replaceChildren(...head, body);
   draw();
 }
