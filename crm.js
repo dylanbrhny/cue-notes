@@ -1,21 +1,15 @@
 // Send a call's notes to Salesforce, from the call page's "…" menu. Only the admin's Mac
 // can (it has the Salesforce CLI; src/main/crmpush.js does the Salesforce part). The panel
 // says where the notes will land before anything is written, and nothing is created in
-// Salesforce but the call activity itself.
+// Salesforce but the call activity itself. Most calls never need it: that Mac sends the notes
+// by itself when it is certain which deal they belong to (crmAutoSend in main.js), and lists
+// the others on Home, with why.
 //
 // A teammate asks the admin instead (034_crm_requests.sql): "Ask Dylan to send to
 // Salesforce" in their menu. The admin's Mac lists the pending requests on Home and on the
 // call ("Grant asked for Salesforce"), and each opens this same panel: the admin still sees
 // the contact, deal and company and clicks Send, or dismisses the request.
 
-// The notes as they go to Salesforce: what Copy as Markdown gives (title, date, who, then
-// the notes), without the coaching unless it's asked for: the prospect's record is about
-// them, not about how the call went.
-function crmBody(c, withCoaching) {
-  if (!String(c.aiNotes || '').trim()) return noteMarkdown(c, c.myNotes || '');
-  const { notes, coaching } = notesParts(c);
-  return noteMarkdown(c, withCoaching ? joinNotes(notes, coaching) : notes);
-}
 const crmHasCoaching = (c) => !!(String(c.aiNotes || '').trim() && notesParts(c).coaching);
 
 // Where it goes, in a few words: "Ben Falk · Falcon Machine deal".
@@ -53,23 +47,24 @@ function crmPanel(c, { flush, onSent, requests, onDismissed } = {}) {
   const pending = () => (requests ? requests() || [] : []);
   // "Grant Breheny asked you to send this on Dec 4."
   const asked = () => {
-    const list = pending();
-    if (!list.length) return null;
+    const why = pending().find((r) => r.why)?.why;
+    const list = pending().filter((r) => !r.why);
+    if (!list.length) return why ? h('div', { class: 'crm-note crm-asked' }, `Cue didn’t send this by itself. ${why}`) : null;
     const first = Math.min(...list.map((r) => r.at || Date.now()));
     return h('div', { class: 'crm-note crm-asked' }, `${crmNames(list).join(' and ') || 'A teammate'} asked you to send this${first ? ` on ${crmDay(first)}` : ''}.`);
   };
   // Dismiss request: why (the error shown, if any) goes to the teammate who asked.
-  const dismissBtn = (why) => (pending().length ? btn('Dismiss request', () => dismiss(why)) : null);
+  const dismissBtn = (why) => (pending().length ? btn(pending().every((r) => r.why) ? 'Don’t send this one' : 'Dismiss request', () => dismiss(why)) : null);
   const fail = (title, text, retry, canDismiss = true) => show(head(title), asked(), h('div', { class: 'crm-err' }, text), actions(retry ? btn('Try again', retry, true) : null, btn('Close', close), canDismiss ? dismissBtn(text) : null));
 
   async function dismiss(why) {
     if (busy) return;
     busy = true;
-    wait('Dismissing the request…');
+    wait('Taking it off the list…');
     let r;
     try { r = await call('crm:dismiss', { id: c.id, error: why || null }); } catch (e) { r = { ok: false, error: e.message }; }
     busy = false;
-    if (!r || r.ok === false) return fail('Request not dismissed', (r && r.error) || 'Cue couldn’t reach the cloud.', () => dismiss(why), false);
+    if (!r || r.ok === false) return fail('Still on the list', (r && r.error) || 'Cue couldn’t reach the cloud.', () => dismiss(why), false);
     close();
     onDismissed?.();
     crmQueueChanged();
@@ -100,10 +95,10 @@ function crmPanel(c, { flush, onSent, requests, onDismissed } = {}) {
       const how = p.how === 'calendar' ? 'the deal on the calendar meeting' : p.how === 'deal' ? 'the company’s latest deal' : '';
       lines.push(head('Send the notes to Salesforce'), asked(),
         h('div', { class: 'crm-note' }, 'Logged as a completed call. It shows on the contact, the deal and the company.'),
-        row('Contact', p.contact.name || p.contact.email, [p.contact.title, p.contact.email].filter(Boolean).join(' · ')),
+        p.contact ? row('Contact', p.contact.name || p.contact.email, [p.contact.title, p.contact.email].filter(Boolean).join(' · ')) : row('Contact', 'None', 'Nobody on this call is a contact in Salesforce yet, so it goes on the deal only'),
         p.deal ? row('Deal', p.deal.name, [p.deal.stage, how].filter(Boolean).join(' · ')) : row('Deal', 'None', 'No Synapse deal for this company, so it goes on the company only'),
         p.company?.name ? row('Company', p.company.name) : null,
-        (p.others || []).length ? h('div', { class: 'crm-note' }, `Also on the call and in Salesforce: ${p.others.join(', ')}. The activity goes on ${p.contact.name || 'the contact above'}.`) : null,
+        (p.others || []).length ? h('div', { class: 'crm-note' }, `Also on the call and in Salesforce: ${p.others.join(', ')}. The activity goes on ${p.contact?.name || 'the contact above'}.`) : null,
         (p.sameDay || []).length ? h('div', { class: 'crm-warn' }, `Already logged for that day: ${p.sameDay.map((t) => `“${t.subject || 'Untitled'}”${t.by ? ` by ${t.by}` : ''}`).join(', ')}. Sending adds this call as its own activity.`) : null);
     }
     if (coach) lines.push(h('label', { class: 'crm-check' }, coach, ' Include the coaching (checklist review, dream outcome, talk time)'));
@@ -114,9 +109,9 @@ function crmPanel(c, { flush, onSent, requests, onDismissed } = {}) {
   async function send(p, withCoaching) {
     if (busy) return;
     flush?.();
-    const target = p.mode === 'update' ? { mode: 'update', taskId: p.existing?.taskId } : { mode: 'create', contactId: p.contact.id, whatId: p.deal ? p.deal.id : p.company?.id || null };
+    const target = p.mode === 'update' ? { mode: 'update', taskId: p.existing?.taskId } : { mode: 'create', contactId: p.contact ? p.contact.id : null, whatId: p.deal ? p.deal.id : p.company?.id || null };
     const label = crmWhere(p);
-    const job = Promise.resolve().then(() => call('crm:push', { id: c.id, body: crmBody(c, withCoaching), target, label })).catch((e) => ({ ok: false, error: e.message }));
+    const job = Promise.resolve().then(() => call('crm:push', { id: c.id, body: sendText(c, withCoaching), target, label })).catch((e) => ({ ok: false, error: e.message }));
     const entry = { job, label };
     crmSending.set(c.id, entry);
     job.then((r) => {
@@ -159,6 +154,8 @@ function crmChip(sent) {
 function crmRequestChip(list, open) {
   if (!list || !list.length) return null;
   const names = crmNames(list);
+  const why = names.length ? '' : list.find((r) => r.why)?.why;
+  if (why) return h('button', { class: 'meta-crm meta-crm-asked', type: 'button', title: `${why} Click to look at it.`, onclick: open }, 'Not in Salesforce yet');
   const first = names[0] ? names[0].split(/\s+/)[0] : 'A teammate';
   return h('button', { class: 'meta-crm meta-crm-asked', type: 'button', title: `${names.join(' and ') || 'A teammate'} asked you to send this call to Salesforce. Click to review it.`, onclick: open },
     `${names.length > 1 ? 'Teammates' : first} asked for Salesforce`);
@@ -178,8 +175,8 @@ function crmAskItem(ask, onAsk) {
   return item;
 }
 
-// Home on the admin's Mac: the calls teammates asked to have sent, oldest first. Each opens
-// the call with the panel open; nothing is sent until Send there.
+// Home on the admin's Mac: the calls teammates asked to have sent, and the ones Cue would not send
+// by itself (with why). Each opens the call with the panel open; nothing is sent until Send there.
 async function crmQueueSection() {
   if (WEB || viewAs || !authState.user || isClientUser() || viewer()?.role !== 'admin') return null;
   const list = await call('crm:requests').catch(() => []);
@@ -188,6 +185,6 @@ async function crmQueueSection() {
     h('div', { class: 'day-label' }, `To send to Salesforce · ${list.length}`),
     list.map((r) => h('button', { class: 'cu-row', onclick: () => go({ view: 'call', id: r.callId, crm: true }) },
       h('span', { class: 'cu-time' }, crmDay(r.startedAt)),
-      h('span', { class: 'grow' }, h('b', {}, r.title || 'Untitled call'), h('span', {}, `${(r.by || []).join(', ') || 'A teammate'} asked ${agoText(r.at)}`)),
+      h('span', { class: 'grow' }, h('b', {}, r.title || 'Untitled call'), h('span', {}, r.why || `${(r.by || []).join(', ') || 'A teammate'} asked ${agoText(r.at)}`)),
       h('span', { class: 'btn cu-go' }, 'Review'))));
 }

@@ -40,6 +40,7 @@ body.snap { background: #d9d6cf; }
 .card.hidden { display: none; }
 .card.pill { width: 240px; border-radius: 8px; }
 .card.note { width: 300px; }
+.card.note:has(.note-row .btn-ghost) { width: 356px; } /* room for the name beside Join */
 button, select, .row, .list, .warn-line { -webkit-app-region: no-drag; }
 .mark { width: 16px; height: 16px; border-radius: 4px; flex: none; }
 .ib {

@@ -1517,3 +1517,17 @@ body.viewing-as #view { padding-bottom: 96px; }
 @media (max-width: 820px) {
   .web .preview-bar { left: 50%; width: calc(100% - 32px); }
 }
+
+/* Pointing at a line of the notes: where it was said. */
+.notepad-wrap { position: relative; }
+.np-src { position: absolute; right: -4px; width: 26px; height: 26px; background: var(--bg); color: var(--text-3); }
+.line.said { animation: said 2.4s var(--ease); border-radius: 6px; }
+@keyframes said { 0%, 60% { background: var(--selected); box-shadow: 0 0 0 6px var(--selected); } }
+@media (prefers-reduced-motion: reduce) { .line.said { animation: none; background: var(--selected); } }
+/* Notes for a meeting that is still to come. */
+.cu-note { display: block; width: 100%; margin: 4px 0 12px; resize: vertical; }
+/* A question worth keeping, and the kept ones. */
+.askp-save { align-self: center; opacity: 0; }
+.askp-msg.me:hover .askp-save, .askp-save:focus-visible { opacity: 1; }
+.saved-prompt { display: inline-flex; align-items: center; max-width: 100%; }
+.saved-prompt .icon-btn { width: 22px; height: 22px; color: var(--text-3); }

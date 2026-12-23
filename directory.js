@@ -104,8 +104,12 @@ function isLiveNow(c) {
   if (c.status !== 'live' && c.status !== 'writing') return false;
   if (c.status === 'writing') return true;
   if (typeof liveState !== 'undefined' && liveState?.mode === 'live' && liveState.callId === c.id) return true;
-  return c.mine === false && Date.now() - c.startedAt < 6 * 3600_000;
+  return (c.mine === false || WEB) && Date.now() - c.startedAt < 6 * 3600_000;
 }
+
+// A call going on somewhere else is watched, not edited: what is typed on its page would be written over when it ends.
+// (On the web your own call is somewhere else too. One that has said live for 6 hours was cut off.)
+const watchable = (c) => c.status === 'live' && (c.mine === false || (WEB && Date.now() - c.startedAt < 6 * 3600_000));
 
 function callAvatar(c, who) {
   if (who.domain) return companyLogo(who.domain, who.company, 32);
@@ -135,7 +139,7 @@ function callRows(meetings, { showOwner = true, plain = false } = {}) {
       showOwner && c.mine === false && c.owner ? c.owner.split(' ')[0] : null].filter(Boolean).join(' · ');
     const liveNow = isLiveNow(c);
     const row = h('button', { class: `call-item ${plain ? 'plain' : ''} ${selectedCalls.has(c.id) ? 'selected' : ''}`, 'data-call': c.id,
-      onclick: (e) => onCallClick(e, c.id, () => go(c.status === 'live' && c.mine === false ? { view: 'monitor', id: c.id } : { view: 'call', id: c.id })),
+      onclick: (e) => onCallClick(e, c.id, () => go(watchable(c) ? { view: 'monitor', id: c.id } : { view: 'call', id: c.id })),
       oncontextmenu: (e) => callContextMenu(e, c) },
       // The icon turns into a select box on hover (or once anything is selected).
       h('span', { class: 'ci-lead' }, plain ? ico('calls') : callAvatar(c, who),
@@ -249,6 +253,8 @@ function briefPanel(b, { when = '' } = {}) {
 // prospect meetings this week (the salesperson's, as the owner sees them). The next prospect
 // meeting opens its brief by itself, once: who they are is the first thing to read.
 let briefOpenedOnce = false;
+const openNotes = new Set();    // the coming meetings whose Notes box is open, and what is typed in them: Home is drawn again under it
+const typedNotes = new Map();
 async function comingUp() {
   const [all, cal] = await Promise.all([call('calendar:upcoming'), call('calendar:status').catch(() => null)]);
   const list = [...all.filter((e) => !e.team).slice(0, 6), ...all.filter((e) => e.team)].sort((a, b) => a.start - b.start);
@@ -261,7 +267,10 @@ async function comingUp() {
   const people = (e) => (e.attendees || []).filter((a) => !isOurs(a.email)).map((a) => a.name || (a.email || '').split('@')[0]).filter(Boolean);
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const draws = [];
-  const root = h('div', { class: `coming-up ${list.every((e) => e.team) ? 'all-team' : ''}` },
+  const keepNote = debounce((e) => call('prepnote:save', { event: { title: e.title, start: e.start, id: e.id }, text: noteOf(e) }), 400);
+  const noteKey = (e) => `${keyOf(e)}|${new Date(e.start).toDateString()}`; // (moved to another day: it has the note main gives it)
+  const noteOf = (e) => typedNotes.get(noteKey(e)) ?? (e.prepNote || '');
+  const root = h('div', { class: `coming-up ${list.every((e) => e.team && !e.own) ? 'all-team' : ''}` },
     h('h2', { class: 'day-label' }, 'Coming up'), old,
     list.map((e, i) => {
       const live = !e.team && e.start - 5 * 60_000 <= now && now <= e.end;
@@ -302,6 +311,7 @@ async function comingUp() {
       };
       const draw = () => {
         clearTimeout(closing); panel = null;
+        const noting = openNotes.has(key);
         // A prospect meeting is named for the company: the booking tool's own title ("Intro
         // Call with Synapse Mfg between …") is the same on every row, so it moves to the
         // row's tooltip. Under it: who we are meeting, then the company's size.
@@ -319,9 +329,12 @@ async function comingUp() {
             h('span', { class: 'cu-time' }, live ? 'Now' : `${sameDay || dayLabel(e.start) === 'Today' ? '' : `${dayLabel(e.start)} `}${timeOf(e.start)}`),
             h('span', { class: 'grow' }, h('b', {}, name), sub ? h('span', { class: e.brief ? 'cu-sum' : '' }, sub) : null),
             e.presetName ? h('span', { class: 'cu-tpl', title: 'Template Cue will use' }, presetLabel(e.presetName)) : null,
-            e.team ? h('span', { class: 'cu-tpl cu-team', title: e.host ? `On ${e.host}’s calendar, not yours` : 'A teammate’s meeting: it isn’t on your calendar' }, e.host || 'Team') : null,
+            e.team && !e.own ? h('span', { class: 'cu-tpl cu-team', title: e.host ? `On ${e.host}’s calendar, not yours` : 'A teammate’s meeting: it isn’t on your calendar' }, e.host || 'Team') : null,
+            WEB || e.team ? null : h('button', { class: `btn cu-go ${noting || noteOf(e) ? 'on' : ''}`, 'aria-expanded': String(noting), title: 'Write notes for this meeting now. They start its notes when the call begins.', onclick: () => { if (noting) openNotes.delete(key); else openNotes.add(key); draw(); wrap.querySelector('.cu-note')?.focus(); } }, 'Notes'),
+            WEB || e.team || !live || !e.link ? null : h('button', { class: 'btn cu-go', title: 'Opens the meeting and starts recording', onclick: () => { call('shell:open', e.link); startCall({ presetId: e.presetId, calendarEvent: e }); } }, 'Join'),
             WEB || e.team ? null : h('button', { class: `btn cu-go ${live ? 'primary' : ''}`, onclick: () => startCall({ presetId: e.presetId, calendarEvent: e }) }, 'Start'),
             e.brief ? h('button', { class: `cu-bb ${openBriefs.has(key) ? 'on' : ''}`, 'aria-expanded': String(openBriefs.has(key)), 'aria-label': 'Brief', title: 'Where they’re at, who’s involved, the numbers and the plan for the call', html: ICON.chev, onclick: toggle }) : null));
+        if (noting) wrap.append(h('textarea', { class: 'input cu-note', rows: 3, 'data-key': key, value: noteOf(e), 'aria-label': `Notes for ${name}`, placeholder: 'What to ask, what to remember. This starts the notes of the call.', oninput: (ev) => { typedNotes.set(noteKey(e), ev.target.value); keepNote(e); }, onblur: () => keepNote.flush() }));
         if (e.brief && openBriefs.has(key)) show(true, false);
       };
       draw();
@@ -343,7 +356,10 @@ function keepSearch(paint) {
   const q = box ? box.value : '';
   const focused = !!box && document.activeElement === box;
   const pos = box ? box.selectionStart : 0;
+  // A note being written on a coming meeting (Home) goes on in the new box.
+  const note = document.activeElement?.closest?.('.cu-note'); const at = note && [note.selectionStart, note.selectionEnd];
   paint();
+  if (note) { const n = [...$view.querySelectorAll('.cu-note')].find((x) => x.dataset.key === note.dataset.key); if (n && n !== document.activeElement) { n.focus({ preventScroll: true }); n.setSelectionRange(...at); } }
   if (!q && !focused) return;
   const next = $view.querySelector('.tab-tools .search');
   if (!next) return;
@@ -409,7 +425,10 @@ async function renderNotesTab() {
     const draw = (q) => {
       const seq = ++searchSeq;
       above.hidden = !!q; // what matches comes right under the search field
-      const byTitle = all.filter((c) => match(q, c.title, c.owner, c.presetName));
+      const byTitle = all.filter((c) => {
+        const who = callWho(c); // the company and the people as the row shows them
+        return match(q, c.title, c.owner, c.presetName, who.company, ...who.people, ...(c.attendees || []).filter((a) => !isOurs(a.email)).map((a) => a.email));
+      });
       const deeper = q.length >= 3 && authState.user;
       list.replaceChildren(...(byTitle.length ? callRows(byTitle) : [!all.length ? noCalls() : deeper ? h('div', { class: 'placeholder' }, 'Searching notes and transcripts…') : noMatch()]));
       if (!deeper) return;

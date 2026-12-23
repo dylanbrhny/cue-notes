@@ -278,7 +278,7 @@ async function renderList() {
     if (day !== lastDay) { out.push(h('div', { class: 'group' }, day)); lastDay = day; }
     const isLive = c.id === liveId;
     const on = (route.view === 'call' && route.id === c.id) || (route.view === 'live' && isLive);
-    const teammateLive = !isLive && c.status === 'live' && c.mine === false;
+    const teammateLive = !isLive && watchable(c);
     const target = isLive ? { view: 'live' } : teammateLive ? { view: 'monitor', id: c.id } : { view: 'call', id: c.id };
     const bits = []; // all of it on hover, the time beside the title
     if (c.mine === false && c.owner) bits.push(c.owner);
@@ -545,6 +545,7 @@ async function renderHome() {
 
 let liveNotesEl = null;
 let liveBuilt = false;
+let prepIn = null; // the call whose note from before the meeting is in the box: edited or taken out there, it is not put in again
 const pushNotes = debounce((t) => call('call:notes', t), 300);
 
 function renderLive(full) {
@@ -591,6 +592,14 @@ function renderLive(full) {
       lines.replaceChildren(...sorted);
     });
   }
+  // Written on this meeting before the call: it joins what is typed here once the meeting is sure.
+  if (liveState.prepNote && liveNotesEl && prepIn !== liveState.callId && !liveNotesEl.value.includes(liveState.prepNote)) {
+    const typed = liveNotesEl.value; const at = liveNotesEl.selectionStart; const before = `${liveState.prepNote}\n\n`;
+    liveNotesEl.value = before + typed;
+    if (document.activeElement === liveNotesEl) liveNotesEl.setSelectionRange(at + before.length, at + before.length);
+    pushNotes(liveNotesEl.value);
+  }
+  if (liveState.prepNote && liveNotesEl) prepIn = liveState.callId;
   const warn = document.getElementById('live-warn');
   const w = liveState.warning || liveState.setupWarning;
   warn.replaceChildren(
@@ -678,13 +687,17 @@ window.cue.on('notes:writing', (p) => {
 });
 let undoRewrite = null;   // { id, aiNotes, notesMine, template } right after "Rewrite notes"
 let activeNotepad = null; // the open call's notepad (to save pending edits before leaving)
+let callPage = null;      // { id, np, beats } of the call page on screen: what was open on it stays open over a redraw
+const rewritingNow = new Map(); // call id -> the writing view's label and mode, while its notes are written again from this window
 
 async function renderCall(id) {
   const fresh = pageTicket();
   const c = await call('calls:get', id);
   if (!fresh()) return;
   if (!c) return go({ view: 'home' });
+  const was = callPage?.id === id && document.contains(callPage.np) ? callPage : null;
   if (c.status === 'live' && liveState?.mode === 'live' && liveState.callId === id) return go({ view: 'live' });
+  if (WEB && watchable(c)) return go({ view: 'monitor', id });
   if (route.folder !== (c.folderId || null)) { route.folder = c.folderId || null; renderNav(); drawFolders(); }
 
   const saveTitle = debounce((v) => call('calls:update', { id, patch: { title: v } }).then(renderList), 400);
@@ -702,12 +715,16 @@ async function renderCall(id) {
     np?.flush?.();
     const before = { aiNotes: c.aiNotes || '', notesMine: np?.edits?.() || c.notesMine || [] };
     if (before.aiNotes && before.notesMine.length && !await askFirst({ title: 'Write the notes again?', words: 'Your edits to the AI notes will be replaced (your own notes stay, and you can undo right after).', confirm: 'Write again' })) return;
-    np?.flush?.();
+    if (rewritingNow.has(id)) return;
     // The new notes come in line by line while they are written (a template writes plain notes).
+    const how = [presetId ? 'notes' : c.mode, templateName ? `Writing notes with “${templateName}”` : 'Writing notes'];
+    rewritingNow.set(id, how);
+    menuOpenHere = false; drawMenu();
     flowTexts.delete(id);
-    flowView = { id, view: notesFlowView(presetId ? 'notes' : c.mode, templateName ? `Writing notes with “${templateName}”` : 'Writing notes') };
+    flowView = { id, view: notesFlowView(...how) };
     body.replaceChildren(flowView.view);
-    const r = await call('calls:rewrite', presetId ? { id, presetId } : id);
+    await np?.flush?.(); // the last edit is saved before the call is read
+    const r = await call('calls:rewrite', presetId ? { id, presetId } : id).finally(() => rewritingNow.delete(id));
     flowTexts.delete(id);
     if (r && r.ok === false) { if (route.view === 'call' && route.id === id) renderCall(id); flashError(r.error); return; }
     undoRewrite = before.aiNotes ? { id, ...before, template: r?.template || templateName } : null;
@@ -831,12 +848,13 @@ async function renderCall(id) {
   }
 
   // The people on the other side: click one to open their page.
+  const mailTo = (c.attendees || []).filter((a) => a.email && !isOurs(a.email)).map((a) => a.email).join(',');
   const otherPeople = (c.attendees || []).filter((a) => !isOurs(a.email) && (a.name || a.email));
   const personName = (a) => a.name || String(a.email).split('@')[0];
   const personBit = (a) => (authState.user && !isClientUser() && a.email
     ? h('button', { class: 'link-btn meta-person', title: a.email, onclick: () => go({ view: 'person', id: String(a.email).toLowerCase() }) }, ico('personTab'), personName(a))
     : h('span', { class: 'meta-person' }, ico('personTab'), personName(a)));
-  let showBeats = false;
+  let showBeats = !!was?.beats();
   const beatsBox = h('div');
   // The habit carried into this call from the last one, how it went, what to keep doing, and the next one.
   const fr = c.focus || c.analysis?._focus || null;
@@ -855,6 +873,7 @@ async function renderCall(id) {
   const metaBits = [
     `${new Date(c.startedAt).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${timeOf(c.startedAt)}`,
     c.durationMs > 0 ? fmtDur(c.durationMs) : null,
+    { first: 'First call', follow_up: 'Follow-up call', closing: 'Closing call', reschedule: 'Rescheduled' }[c.callType || c.analysis?._type] || null,
     c.mine === false && c.owner ? c.owner.split(' ')[0] : null,
   ].filter(Boolean);
   // Talk time: you vs each person on the other side (when the call was split by speaker).
@@ -880,11 +899,12 @@ async function renderCall(id) {
   };
   loadFiles();
 
-  const np = c.status === 'writing' ? null : notepad(c, { names, transcript: h('div', { class: 'lines' }, (c.transcript || []).map((s) => lineRow(s, null, false, names))) });
+  const again = rewritingNow.get(id); // left and opened again while its notes are being written: still that, not the old notes to type in
+  const np = c.status === 'writing' || again ? null : notepad(c, { names, at: was?.np.at?.(), transcript: h('div', { class: 'lines' }, (c.transcript || []).map((s) => lineRow(s, null, false, names))) });
   activeNotepad = np;
   // Still being written: the notes come in line by line. What was already shown before this
   // redraw is put back as it was, without fading in again.
-  flowView = np ? null : { id, view: notesFlowView(c.mode) };
+  flowView = np ? null : { id, view: again ? notesFlowView(...again) : notesFlowView(c.mode) };
   if (np) flowTexts.delete(id); else if (flowTexts.get(id)) flowView.view.flow(flowTexts.get(id), { quiet: true });
   const body = h('div', { class: 'call-body' }, np || flowView.view);
   const undoBar = undoRewrite?.id === id ? h('div', { class: 'banner undo-bar' },
@@ -932,6 +952,14 @@ async function renderCall(id) {
       filing.length ? h('span', { class: 'sep' }) : null,
       filing,
       h('span', { class: 'grow' }),
+      // Ended too soon, or they called back: for half an hour, on the computer that recorded it.
+      c.status === 'done' && c.mine !== false && !WEB && !viewAs && !again && liveState?.mode !== 'live' && Date.now() - (c.startedAt + (c.durationMs || 0)) < 30 * 60_000 && c.durationMs > 0
+        ? h('button', { class: 'btn', onclick: async () => {
+          if (!await askFirst({ title: 'Pick this call up again?', words: 'Cue records on into this call. When it ends, the notes are written again from all of it, and changes you made to the AI notes are replaced. What you typed in My notes stays.', confirm: 'Resume recording' })) return;
+          await np?.flush?.();
+          const r = await call('calls:resume', id);
+          if (!r?.ok) flashError(r?.error || 'Couldn’t pick this call up again.'); else go({ view: 'live' });
+        } }, 'Resume recording') : null,
       menuWrap),
     shareBox,
     crm.box,
@@ -942,7 +970,7 @@ async function renderCall(id) {
       otherPeople.length > 3 ? h('span', { title: otherPeople.slice(3).map(personName).join(', ') }, `+${otherPeople.length - 3}`) : null,
       crmChipBox,
       talkLine ? h('span', { class: 'meta-talk', title: 'Share of talking time' }, talkLine) : null,
-      coaching ? h('button', { class: 'link-btn beats-btn', 'aria-expanded': 'false', title: 'Show which checklist beats were covered on this call',
+      coaching ? h('button', { class: `link-btn beats-btn${showBeats ? ' on' : ''}`, 'aria-expanded': String(showBeats), title: 'Show which checklist beats were covered on this call',
         onclick: (e) => { showBeats = !showBeats; e.currentTarget.classList.toggle('on', showBeats); e.currentTarget.setAttribute('aria-expanded', String(showBeats)); drawBeats(); } },
         h('span', { class: `beats-ring${c.done ? '' : ' none'}`, html: ICON.check }),
         `Checklist ${c.done}/${c.total}`,
@@ -955,7 +983,7 @@ async function renderCall(id) {
     meetingBar, heldNote,
     body,
     filesRow,
-    authState.user && !isClientUser() && !viewAs && c.status !== 'live' && c.status !== 'writing' ? h('div', { class: 'ask-dock' }, askPanel({ callId: c.id })) : null);
+    authState.user && !isClientUser() && !viewAs && c.status !== 'live' && c.status !== 'writing' ? h('div', { class: 'ask-dock' }, askPanel({ callId: c.id, mailTo })) : null);
   page.addEventListener('dragover', (e) => { if (authState.user && e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); page.classList.add('drop'); } });
   page.addEventListener('dragleave', (e) => { if (e.target === page) page.classList.remove('drop'); });
   page.addEventListener('drop', async (e) => {
@@ -966,8 +994,10 @@ async function renderCall(id) {
     if (!r.ok) flashError(r.error); loadFiles();
   });
   if (!fresh()) return;
+  drawBeats();
   $view.dataset.status = c.status || '';
   $view.replaceChildren(page);
+  callPage = np ? { id, np, beats: () => showBeats } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -985,6 +1015,32 @@ let presetHistoryWho = '';       // whose list it is, so the next person to sign
 let presetHistoryPaint = null;   // fills the open page's "Deleted" entry and "Earlier versions" list
 let versionsFor = null;          // the preset whose "Earlier versions" list is open
 const presetsUnsaved = new Map(); // presets whose last save failed, as typed: the page keeps showing them
+const presetsWere = new Map();    // the same presets as they were when that edit began
+// Kept on this computer until they are saved, so a quit or an update in between loses nothing.
+const unsavedKey = () => `cue-presets-unsaved:${authState.user?.id || ''}`;
+function keepPreset(p, was) {
+  presetsUnsaved.set(p.id, p);
+  if (!presetsWere.has(p.id)) presetsWere.set(p.id, was || null);
+  try { localStorage.setItem(unsavedKey(), JSON.stringify([...presetsUnsaved].map(([id, x]) => [x, presetsWere.get(id)]))); } catch {}
+}
+function dropPresets() { presetsUnsaved.clear(); presetsWere.clear(); try { localStorage.removeItem(unsavedKey()); } catch {} }
+function readPresets() {
+  if (presetsUnsaved.size || viewAs) return;
+  try { for (const [p, was] of JSON.parse(localStorage.getItem(unsavedKey()) || '[]')) { presetsUnsaved.set(p.id, p); presetsWere.set(p.id, was); } } catch {}
+}
+const withUnsaved = (list) => list.map((x) => presetsUnsaved.get(x.id) || x);
+const beforeUnsaved = (list) => list.map((x) => presetsWere.get(x.id) || x);
+// Tried again every minute, wherever you are in Cue.
+async function savePresetsLeft() {
+  readPresets();
+  if (!presetsUnsaved.size || viewAs || authState.user?.role !== 'admin' || editingInView()) return;
+  if (route.view === 'presets') return renderPresets();
+  const list = await call('presets:get').catch(() => null);
+  if (!list?.length) return;
+  const r = await call('presets:save', { list: withUnsaved(list), from: beforeUnsaved(list) }).catch(() => ({ ok: false }));
+  if (r?.ok !== false) { dropPresets(); presetsChanged(); flash('Your preset changes are saved now'); }
+}
+setInterval(savePresetsLeft, 60_000);
 let presetSaveNow = null;        // lets the open page's delayed save land before the list is read again
 async function loadPresetHistory(force) {
   if (!force && Date.now() - presetHistoryAt < 20000) return;
@@ -1216,7 +1272,7 @@ async function renderPresets() {
   const locked = !!viewer() && viewer().role === 'member';
   if (locked && (presetEditing === '__ai' || presetEditing === '__deleted')) presetEditing = null;
   const who = locked ? 'member' : `${(viewer() && viewer().id) || ''}`;
-  if (who !== presetHistoryWho) { presetsUnsaved.clear(); presetHistoryWho = who; presetHistory = null; presetHistoryAt = 0; }
+  if (who !== presetHistoryWho) { presetsUnsaved.clear(); presetsWere.clear(); presetHistoryWho = who; presetHistory = null; presetHistoryAt = 0; }
   const fresh = pageTicket();
   await renderPresetsInner();
   if (!locked || !fresh()) return;
@@ -1235,8 +1291,9 @@ async function openPreset(id) {
 async function renderPresetsInner() {
   const fresh = pageTicket();
   if (presetSaveNow) await presetSaveNow();
-  const presets = (presetsCache = await call('presets:get')).map((x) => presetsUnsaved.get(x.id) || x);
-  let from = structuredClone(presetsCache); // what this page started from: a save sends it along, so only what changed here is written
+  readPresets();
+  const presets = withUnsaved(presetsCache = await call('presets:get'));
+  let from = structuredClone(beforeUnsaved(presetsCache)); // what this page started from: a save sends it along, so only what changed here is written
   const settings = await call('settings:get');
   if (!fresh()) return;
   if (presetEditing !== '__ai' && presetEditing !== '__deleted' && (!presetEditing || !presets.some((p) => p.id === presetEditing))) presetEditing = presets[0]?.id;
@@ -1246,12 +1303,16 @@ async function renderPresetsInner() {
   const savedLabel = h('span', { class: 'saved', role: 'status' }, presetsUnsaved.size ? 'Not saved' : '');
 
   // Null when it did not save: it says so, and the page stays as it is. Else the team's list as it is now.
+  let again = presetsUnsaved.size > 0; // the first save of this page is one that failed before: it was said then
   const saveList = async (list) => {
+    const sent = structuredClone(list.find((x) => x.id === p?.id)); // the open preset, as the page has it
     const r = await call('presets:save', { list, from }).catch(() => ({ ok: false }));
-    if (r?.ok === false) { flashError(r.error); return null; }
-    presetsUnsaved.clear(); presetsChanged();
+    if (r?.ok === false) { if (!again) flashError(r.error); return null; }
+    dropPresets(); presetsChanged();
     const now = Array.isArray(r) ? r : list;
-    from = structuredClone(now);
+    // The page keeps its own copy of the open preset: the next save is told from that, or what a teammate added to it
+    // meanwhile would look taken out here.
+    from = structuredClone(now).map((x) => (sent && x.id === sent.id ? sent : x));
     return now;
   };
   let saving = Promise.resolve();
@@ -1259,7 +1320,8 @@ async function renderPresetsInner() {
   const persist = debounce(() => {
     saving = saving.then(async () => { // one at a time: each starts from what the one before it gave back
       const list = await saveList(presets);
-      if (!list) { if (p) presetsUnsaved.set(p.id, p); savedLabel.textContent = 'Not saved'; return; }
+      again = false;
+      if (!list) { if (p) keepPreset(p, from.find((x) => x.id === p.id)); savedLabel.textContent = 'Not saved'; return; }
       savedLabel.textContent = 'Saved';
       setTimeout(() => { if (savedLabel.textContent === 'Saved') savedLabel.textContent = ''; }, 1500);
       // A teammate may have changed a preset meanwhile: the next save must hold that too, and the list shows it.
@@ -1280,6 +1342,7 @@ async function renderPresetsInner() {
   };
   presetSaveNow = () => { flushed = true; persist.flush(); return Promise.race([saving, new Promise((r) => setTimeout(r, 4000))]); };   // never holds the page for a save that is stuck offline
   const touch = () => { savedLabel.textContent = 'Saving…'; persist(); };
+  if (again) persist();
 
   // Kept copies (see presetHistory). A preset that is gone from the list shows under "Deleted"
   // with its newest copy; one that is still here lists its copies under "Earlier versions".
@@ -1328,7 +1391,7 @@ async function renderPresetsInner() {
   loadPresetHistory();
 
   const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';
-  const uniqueId = (base, list) => { let id = slug(base); let n = 2; while (list.some((x) => x.id === id)) id = `${slug(base)}-${n++}`; return id; };
+  const uniqueId = (base, list) => { let id; do id = `${slug(base)}-${Math.random().toString(36).slice(2, 8)}`; while (list.some((x) => x.id === id)); return id; }; // (two people adding one at the same time: two ids)
   const csv = (arr) => (arr || []).join(', ');
   const fromCsv = (s) => String(s).split(',').map((x) => x.trim()).filter(Boolean);
 
@@ -1553,7 +1616,7 @@ async function renderPresetsInner() {
         await presetSaveNow();
         const r = await call('presets:reset').catch(() => ({ ok: false }));
         if (r?.ok === false) return flashError(r.error);
-        presetsUnsaved.clear(); presetsChanged(); presetEditing = null; presetHistoryAt = 0; renderPresets();
+        dropPresets(); presetsChanged(); presetEditing = null; presetHistoryAt = 0; renderPresets();
       } }, 'Reset to starter presets')),
     )),
   );
@@ -1712,19 +1775,32 @@ window.cue.on('calls:changed', async (p) => {
   const c = await call('calls:get', id).catch(() => null);
   if (c && route.view === 'call' && route.id === id && c.status !== $view.dataset.status) renderCall(id);
 });
-window.cue.on('team:changed', () => { renderList(); renderTeamLive(); });
+window.cue.on('team:changed', (p) => {
+  renderList(); renderTeamLive();
+  // The call on screen moved on on another computer (its notes are written now): nothing else says so.
+  if (route.view === 'call' && p?.id === route.id && p.status && p.status !== $view.dataset.status && !editingInView()) renderCall(route.id);
+});
 window.cue.on('auth:changed', async () => {
   if (typeof tabMemo !== 'undefined') tabMemo.clear();
   const was = authState.user?.id || null;
   authState = await rawCall('auth:state');
   // Someone else signed in, or nobody is: drop the Ask chats (they can quote the last person's calls).
-  if ((authState.user?.id || null) !== was) closeQuestion?.();
+  if ((authState.user?.id || null) !== was) { closeQuestion?.(); openNotes.clear(); typedNotes.clear(); workspaceDraft = null; }
   if ((authState.user?.id || null) !== was && typeof askReset === 'function') askReset();
   if ((authState.user?.id || null) !== was && typeof learnReset === 'function') learnReset();
   viewAsCheckAccount(); loadTeamEmails(); renderAccount(); renderNav(); renderTeamLive(); countWaiting(); renderFolders(); presetsChanged(); renderView(); });
 window.cue.on('computers:changed', () => { countWaiting(); if (route.view === 'admin' || (route.view === 'settings' && !typingInView())) renderView(); });
 window.cue.on('monitor:event', (e) => onMonitorEvent(e));
-window.cue.on('settings:changed', (s) => { applyTheme(s.theme, s.accent); if (route.view === 'settings' && !typingInView()) renderSettings(); });
+window.cue.on('settings:changed', async (s) => {
+  applyTheme(s.theme, s.accent);
+  if (route.view === 'settings' && !typingInView()) renderSettings();
+  // Presets changed on another computer, on the web or by Claude: the Start menu and an open Presets page show them.
+  const had = JSON.stringify(presetsCache);
+  presetsChanged();
+  if (route.view !== 'presets' || presetsUnsaved.size || editingInView()) return;
+  const now = await call('presets:get').catch(() => null);
+  if (now && JSON.stringify(now) !== had && route.view === 'presets' && !editingInView()) renderPresets();
+});
 window.cue.on('live:notes', (n) => { const el = document.getElementById('live-ai-notes'); if (el && n?.text) el.replaceChildren(h('div', { html: renderMd(n.text) })); });
 window.cue.on('calendar:changed', () => {
   if (route.view === 'admin' || (route.view === 'settings' && !typingInView())) renderView();
@@ -1798,8 +1874,10 @@ document.getElementById('bar-ask').innerHTML = ICON.chat;
 document.getElementById('bar-ask').addEventListener('click', () => go({ view: 'ask' }));
 // Cmd/Ctrl+K: the side menu's search, or Home's own where the menu is closed (a phone).
 document.addEventListener('keydown', (e) => {
-  if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k') return;
+  if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || !['k', 'j'].includes(e.key.toLowerCase())) return;
   e.preventDefault();
+  // Cmd/Ctrl+J: Ask Cue. The box on this page when it has one, else the Ask page.
+  if (e.key.toLowerCase() === 'j') { const box = $view.querySelector('.askp-input'); if (box) box.focus(); else if (authState.user && !isClientUser()) go({ view: 'ask' }); return; }
   if ($find.checkVisibility({ visibilityProperty: true })) { $find.focus(); $find.select(); } else typeInHome();
 });
 

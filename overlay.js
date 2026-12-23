@@ -182,6 +182,8 @@ const views = {
         h('div', { class: 'note-tx' },
           h('div', { class: 'note-title', title }, title),
           h('div', { class: 'note-sub' }, ['Not recording', where].filter(Boolean).join(' · '))),
+        // Not in the meeting yet: open it and record, in one press.
+        state.event?.link && !state.app && !two ? h('button', { class: 'btn-ghost', title: 'Opens the meeting and starts recording', onclick: () => { call('shell:open', state.event.link); call('prompt:answer', { start: true, presetId: selectedPreset }); } }, 'Join') : null,
         h('button', { class: 'btn-go', onclick: () => call('prompt:answer', { start: true, presetId: selectedPreset }) }, 'Start'),
         h('button', { class: `ib more-b ${showMore ? 'open' : ''}`, 'data-more': '', title: showMore ? 'Less' : 'More', 'aria-label': 'Preset and details', 'aria-expanded': String(showMore), html: ICON.up, onclick: () => { showMore = !showMore; render(); } }),
         ib('x', 'Not now', () => call('prompt:answer', { start: false }))),

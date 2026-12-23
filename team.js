@@ -399,9 +399,15 @@ async function connectionsPanel(s) {
         h('span', { class: 'grow' }, h('span', {}, r.text), h('span', {}, `${r.use}.`))), r.acts.map((id, i) => button(id, r.name, r === first && !i)))));
   };
   draw();
+  // The admin's Mac only (it has the Salesforce command line tool): each finished call's notes go to its deal.
+  const crmAuto = h('div', {});
+  const drawCrmAuto = (ctx) => crmAuto.replaceChildren(...(ctx?.salesforce && user?.role === 'admin' && !WEB && !viewAs ? [h('label', { class: 'toggle' },
+    h('input', { type: 'checkbox', checked: s.crmAuto !== false, onchange: async (e) => { await call('settings:save', { crmAuto: e.target.checked }); s.crmAuto = e.target.checked; flash('Saved'); } }),
+    h('span', { class: 'tx' }, h('b', {}, 'Put call notes in Salesforce by themselves'),
+      h('span', {}, 'About 10 minutes after a call with a prospect or a client, yours or a teammate’s, this Mac logs the notes on the contact and their deal. The coaching stays in Cue. When it isn’t certain which deal it was, the call waits on Home for you.')))] : []));
   // The team's are asked for over the network: the page doesn't wait for them.
   const ask = (ch) => call(ch).catch(() => null).then((r) => r || { failed: true });
-  if (user) Promise.all([ask('teamcal:status'), ask('context:status')]).then(([team, ctx]) => draw({ team, ctx }));
+  if (user) Promise.all([ask('teamcal:status'), ask('context:status')]).then(([team, ctx]) => { draw({ team, ctx }); drawCrmAuto(ctx); });
 
   const link = h('input', { type: 'password', placeholder: 'https://calendar.google.com/calendar/ical/…/private-…/basic.ics', autocomplete: 'off', spellcheck: 'false',
     onchange: async (e) => {
@@ -419,7 +425,7 @@ async function connectionsPanel(s) {
         h('li', {}, 'In the Google Calendar tab that just opened, scroll to ', h('b', {}, 'Integrate calendar'), '.'),
         h('li', {}, 'Next to ', h('b', {}, 'Secret address in iCal format'), ', click the copy button.'),
         h('li', {}, 'That’s it. Cue picks it up on its own and clears your clipboard.'))) : null,
-    list, out,
+    list, crmAuto, out,
     (cal.upcoming || []).length ? setRow('Your next meetings', cal.upcoming.slice(0, 4).map((e) => h('div', {}, `${dayLabel(e.start)} ${timeOf(e.start)} · ${e.title}`))) : null,
     s.calendarUrl || WEB || viewAs ? null : h('details', { class: 'cal-manual' }, h('summary', {}, 'Use your calendar’s private link instead'),
       user?.role === 'member' ? null : field('Private calendar link', link, 'Google Calendar → Settings → your calendar → "Secret address in iCal format".'), linkErr,
@@ -538,21 +544,37 @@ const moreButton = (label, items) => h('button', { class: 'icon-btn', title: lab
 const adminTable = (heads, rows, name = '') => h('table', { class: `ent-table ${name}` }, h('thead', {}, h('tr', {}, heads.map((x) => h('th', {}, x)))), h('tbody', {}, rows));
 
 // Who we are + how we sell
+let workspaceDraft = null; // typed and not saved (no network): shown again, and tried again, each time the panel is drawn
+let workspaceBase = null;  // what the team had when that was typed
 async function workspacePanel() {
   const ws = await call('workspace:get');
-  const profile = h('textarea', { rows: 5, value: ws.companyProfile, placeholder: 'Who we are, what we sell, who buys it, our pricing. Claude reads this on every call.' });
-  const knowledge = h('textarea', { rows: 8, value: ws.knowledge, placeholder: 'Leave empty to use the built-in Synapse closing playbook (sell the dream outcome, meeting math, in-house hire comparison).' });
+  const was = { companyProfile: ws.companyProfile, knowledge: ws.knowledge };
+  const profile = h('textarea', { rows: 5, value: workspaceDraft?.companyProfile ?? ws.companyProfile, placeholder: 'Who we are, what we sell, who buys it, our pricing. Claude reads this on every call.' });
+  const knowledge = h('textarea', { rows: 8, value: workspaceDraft?.knowledge ?? ws.knowledge, placeholder: 'Leave empty to use the built-in Synapse closing playbook (sell the dream outcome, meeting math, in-house hire comparison).' });
   const saved = h('span', { class: 'saved' });
   const save = debounce(async () => {
-    const r = await call('workspace:save', { companyProfile: profile.value, knowledge: knowledge.value }).catch(() => ({ ok: false }));
+    // Only the text that was edited: the other one may have been changed elsewhere since this page was drawn.
+    const patch = Object.fromEntries(Object.entries(boxes).filter(([k, box]) => !held.has(k) && box.value !== was[k]).map(([k, box]) => [k, box.value]));
+    if (!Object.keys(patch).length) { workspaceDraft = kept(); return; }
+    workspaceDraft = { ...kept(), ...patch }; workspaceBase = { ...was, ...Object.fromEntries([...held].map((k) => [k, workspaceBase[k]])) };
+    const r = await call('workspace:save', patch).catch(() => ({ ok: false, error: 'Not saved. Check your connection, then open this page again.' }));
     if (r === false || r?.ok === false) { saved.textContent = 'Not saved'; flashError(r ? r.error : 'Only the admin can change this.'); return; }
+    Object.assign(was, patch); workspaceDraft = kept();
     saved.textContent = ws.shared ? 'Saved for the team' : 'Saved'; setTimeout(() => { saved.textContent = ''; }, 1600); }, 600);
-  profile.addEventListener('input', save);
-  knowledge.addEventListener('input', save);
-  return h('div', { class: 'panel' }, h('div', { class: 'section-head' }, h('h3', {}, 'Who we are and how we sell'), saved),
+  // Changed by somebody else since: shown, but not written over their text until you type in that box or choose.
+  const boxes = { companyProfile: profile, knowledge };
+  const held = new Set(Object.keys(workspaceDraft || {}).filter((k) => (workspaceBase[k] || '').trim() !== was[k]));
+  const kept = () => (held.size ? Object.fromEntries([...held].map((k) => [k, boxes[k].value])) : null);
+  const stale = h('div', { class: 'banner warn', hidden: !held.size },
+    h('span', { class: 'grow' }, `${held.size > 1 ? 'This' : held.has('knowledge') ? 'The sales playbook' : 'The company profile'} was changed somewhere else after you typed here, and your text was not saved. Type there to save yours over it.`),
+    h('button', { class: 'btn', onclick: () => { for (const k of held) boxes[k].value = was[k]; held.clear(); workspaceDraft = null; stale.hidden = true; save(); } }, 'Use the team’s text'));
+  const typed = (k) => { held.delete(k); stale.hidden = !held.size; save(); };
+  if (workspaceDraft) save();
+  for (const [k, box] of Object.entries(boxes)) box.addEventListener('input', () => typed(k));
+  return h('div', { class: 'panel' }, h('div', { class: 'section-head' }, h('h3', {}, 'Who we are and how we sell'), saved), stale,
     field('Company profile', profile, ws.shared ? 'Shared with the team.' : 'Saved on this computer until you sign in.'),
     field('Sales playbook', knowledge, ws.knowledge ? 'Shared with the team. Cue coaches and grades calls against it.' : 'No playbook yet. Paste how your team sells (offer, prices, objections) and Cue will coach against it.'),
-    !ws.knowledge && ws.bundledKnowledge ? h('div', { class: 'row', style: 'margin:-4px 0 12px' }, h('button', { class: 'link-btn', onclick: () => { knowledge.value = ws.bundledKnowledge; save(); } }, 'Copy the built-in playbook here to edit it')) : null);
+    !ws.knowledge && ws.bundledKnowledge ? h('div', { class: 'row', style: 'margin:-4px 0 12px' }, h('button', { class: 'link-btn', onclick: () => { knowledge.value = ws.bundledKnowledge; typed('knowledge'); } }, 'Copy the built-in playbook here to edit it')) : null);
 }
 
 // The team's keys, and this computer's own (the dialer and the deck maker).
@@ -576,7 +598,7 @@ async function keysPanel(s, keyInput, save, out) {
     const r = await call('settings:test');
     e.target.disabled = false;
     if (!r || r.ok === false) { out.textContent = r?.error || 'Couldn’t test the keys.'; return; }
-    const line = (name, v) => h('div', {}, `${name}: `, h('span', { class: v === 'ok' ? 'ok' : 'bad' }, v === 'ok' ? 'working' : v));
+    const line = (name, v) => h('div', {}, `${name}: `, v === 'untested' ? h('span', {}, 'saved for the team (it can only be tested in the Cue app)') : h('span', { class: v === 'ok' ? 'ok' : 'bad' }, v === 'ok' ? 'working' : v));
     out.replaceChildren(line('ElevenLabs', r.elevenlabs), line('Anthropic', r.anthropic));
   } }, 'Test keys');
 
@@ -775,6 +797,7 @@ function inviteText({ name, email, code }) {
     '2. Install it (the page shows what to click if your computer warns you)',
     `3. Sign in with ${email} and this code: ${code}`, '', 'Thanks!'].join('\n');
 }
+let lastInvite = null; // its code is shown only once: it stays on the page, whatever redraws it, until Done
 async function clientsPanel() {
   const data = await call('clients:list');
   const out = h('div', { class: 'test-out' });
@@ -783,14 +806,17 @@ async function clientsPanel() {
   const orgs = [...new Set(data.orgs.map((o) => o.name))];   // companies already invited (the list lives in the database, not in the app)
   const company = h('input', { type: 'text', class: 'input', placeholder: 'Company', list: 'client-orgs' });
   const showInvite = (r, who) => {
+    lastInvite = { r, who };
     const text = inviteText({ name: who.name, email: r.email, code: r.code });
     out.replaceChildren(h('div', { class: 'invite-box' },
       h('b', {}, `Invite for ${r.email}`), h('pre', {}, text),
       h('div', { class: 'row', style: 'gap:8px' },
         h('button', { class: 'btn primary', onclick: async (e) => { e.target.textContent = (await copyText(text)) ? 'Copied' : 'Copy failed'; } }, 'Copy message'),
         h('a', { class: 'btn', href: `mailto:${encodeURIComponent(r.email)}?subject=${encodeURIComponent('Your Cue invite')}&body=${encodeURIComponent(text)}` }, 'Email it'),
-        h('span', { class: 'grow', style: 'font-size:12px;color:var(--text-3)' }, 'The code is shown only now. “New code” makes another.'))));
+        h('span', { class: 'grow', style: 'font-size:12px;color:var(--text-3)' }, 'The code is shown only now. “New code” makes another.'),
+        h('button', { class: 'btn ghost', onclick: () => { lastInvite = null; out.replaceChildren(); } }, 'Done'))));
   };
+  if (lastInvite) showInvite(lastInvite.r, lastInvite.who);
   const byOrg = new Map();
   for (const u of data.users) { if (!byOrg.has(u.org_key)) byOrg.set(u.org_key, []); byOrg.get(u.org_key).push(u); }
   const orgName = (k) => data.orgs.find((o) => o.key === k)?.name || k;
@@ -871,8 +897,11 @@ async function devicesPanel() {
 async function coachingPanel() {
   const c = await call('coaching:get');
   const msg = h('span', { class: 'saved' });
-  const save = debounce(async (patch) => { const r = await call('coaching:save', patch); msg.textContent = r.ok ? 'Saved' : r.error; setTimeout(() => { msg.textContent = ''; }, 1500); }, 500);
-  const num = (val, min, max, onSet) => h('input', { type: 'number', class: 'input coach-num', value: val, min, max, oninput: (e) => { const v = Math.max(min, Math.min(max, Number(e.target.value) || 0)); onSet(v); } });
+  let left = {}; // every field changed since the last save
+  const send = debounce(async () => { const patch = left; left = {}; const r = await call('coaching:save', patch); msg.textContent = r.ok ? 'Saved' : r.error; setTimeout(() => { msg.textContent = ''; }, 1500); }, 500);
+  const save = (patch) => { left = { ...left, ...patch, ...(patch.talk_targets ? { talk_targets: { ...left.talk_targets, ...patch.talk_targets } } : {}) }; send(); };
+  const within = (e, min, max) => Math.max(min, Math.min(max, Number(e.target.value) || 0));
+  const num = (val, min, max, onSet) => h('input', { type: 'number', class: 'input coach-num', value: val, min, max, oninput: (e) => onSet(within(e, min, max)), onchange: (e) => { e.target.value = within(e, min, max); } });
   const stages = [['opening', 'Opening'], ['discovery', 'Discovery'], ['pitch', 'Pitch'], ['objection', 'Objection'], ['close', 'Close'], ['wrap_up', 'Wrap-up']];
   return h('div', { class: 'panel' }, h('div', { class: 'section-head' }, h('h3', {}, 'Coaching'), msg),
     h('p', { class: 'hint' }, 'The coach works out which stage the call is in and nudges toward your talk share for that stage, plus monologues, cutting in, questions and pace.'),
@@ -1537,6 +1566,7 @@ function shareButton(c) {
         const r = await call('share:remove', c.id);
         if (!r.ok) { flashError(r.error); return; }
         box.hidden = true;
+        label.textContent = 'Share'; btn.classList.remove('on'); btn.title = 'Copy a link anyone can open';
         flash('Link turned off');
       } }, 'Turn off'),
       h('button', { class: 'link-btn', onclick: () => { box.hidden = true; } }, 'Hide'),

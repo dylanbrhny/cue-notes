@@ -20,6 +20,7 @@ function lineIsMine(text, myLines, mineSet) {
 }
 
 // Markdown back out of the edited page (only what the notes use).
+const BR = '\u2028';
 function htmlToMd(root) {
   const inline = (node) => [...node.childNodes].map((n) => {
     if (n.nodeType === 3) return n.textContent.replace(/ /g, ' ');
@@ -32,37 +33,47 @@ function htmlToMd(root) {
     if (t === 'DEL' || t === 'S') return inner.trim() ? `~~${inner}~~` : inner;
     if (t === 'INPUT') return n.getAttribute('type') === 'checkbox' ? (n.hasAttribute('checked') ? '[x] ' : '[ ] ') : '';
     if (t === 'A') return `[${inner}](${n.getAttribute('href') || ''})`;
-    if (t === 'BR') return '\n';
+    if (t === 'BR') return BR;
     if (t === 'UL' || t === 'OL') return '';
     return inner;
   }).join('');
+  // A line break inside a block (Shift+Enter) is two spaces at the end of the line, which nobody sees where the text is copied to; at the end of a block it is nothing.
+  const broken = (text, indent) => text.trim().replace(new RegExp(`[ \\t]*${BR}[ \\t]*`, 'g'), indent == null ? ' ' : `  \n${indent}`);
   const out = [];
   const list = (el, depth) => {
     let i = 1;
     for (const li of el.children) {
       if (li.tagName !== 'LI') continue;
-      const text = inline(li).replace(/\n+/g, ' ').trim().replace(/^\[( |x)\]\s+/, '[$1] ');
+      const text = broken(inline(li).replace(/\n+/g, ' '), '  '.repeat(depth + 1)).replace(/^\[( |x)\]\s+/, '[$1] ');
       if (text) out.push(`${'  '.repeat(depth)}${el.tagName === 'OL' ? `${i++}.` : '-'} ${text}`);
       for (const sub of li.children) if (sub.tagName === 'UL' || sub.tagName === 'OL') list(sub, depth + 1);
     }
   };
-  for (const el of root.children) {
+  for (const el of root.childNodes) {
+    if (el.nodeType === 3 && el.textContent.trim()) out.push('', el.textContent.replace(/\u00a0/g, ' ').trim());
+    if (el.nodeType !== 1) continue;
     const t = el.tagName;
-    if (/^H[1-6]$/.test(t)) { const text = inline(el).trim(); if (text) out.push('', `${'#'.repeat(Math.max(3, +t[1]))} ${text}`); }
+    if (/^H[1-6]$/.test(t)) { const text = broken(inline(el)); if (text) out.push('', `${'#'.repeat(Math.max(3, +t[1]))} ${text}`); }
     else if (t === 'UL' || t === 'OL') { out.push(''); list(el, 0); }
-    else if (t === 'BLOCKQUOTE') { const text = inline(el).trim(); if (text) out.push(`> ${text}`); }
+    else if (t === 'BLOCKQUOTE') { const text = broken(inline(el)); if (text) out.push(`> ${text}`); }
     else if (t === 'HR') out.push('---');
     else if (t === 'PRE') out.push('', '```', el.textContent.replace(/\n$/, ''), '```');
     else if (t === 'TABLE') {
       // Tables stay tables (they used to come back as one line of text after an edit).
-      const rows = [...el.querySelectorAll('tr')].map((tr) => [...tr.children].map((td) => inline(td).replace(/\|/g, '\\|').replace(/\n+/g, ' ').trim()));
+      const rows = [...el.querySelectorAll('tr')].map((tr) => [...tr.children].map((td) => broken(inline(td)).replace(/\|/g, '\\|').replace(/\n+/g, ' ').trim()));
       if (rows.length) {
         const n = Math.max(...rows.map((r) => r.length));
         const line = (r) => `| ${Array.from({ length: n }, (_, i) => r[i] || '').join(' | ')} |`;
         out.push('', line(rows[0]), `| ${Array.from({ length: n }, () => '---').join(' | ')} |`, ...rows.slice(1).map(line));
       }
     }
-    else { const text = inline(el).trim(); if (text) out.push('', text); }
+    else {
+      // A list started inside a paragraph can sit in that paragraph.
+      let run = [];
+      const put = () => { const text = broken(inline({ childNodes: run }), ''); if (text) out.push('', text); run = []; };
+      for (const n of el.childNodes) if (n.tagName === 'UL' || n.tagName === 'OL') { put(); out.push(''); list(n, 0); } else run.push(n);
+      put();
+    }
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
@@ -73,41 +84,8 @@ function noteBlocks(root) {
 }
 const ownText = (el) => [...el.childNodes].filter((n) => !(n.nodeType === 1 && /^(UL|OL)$/.test(n.tagName))).map((n) => n.textContent).join('');
 
-// The coaching written for the rep (Checklist review, Dream outcome, Conversation dynamics)
-// gets its own tab, so the notes can be edited, copied and shared without it, and it stays put.
-// The split goes by heading name on purpose: the Coaching tab is exactly what a share link
-// leaves out, so a section typed under one of these headings moves there (and stays private).
-// Saving puts the coaching after the notes; nothing is dropped.
-// Both still live in one stored document (aiNotes), so Ask, MCP and the share page see what
-// they always did. KEEP IN STEP with public.shareable_notes in supabase/029_overnight_fixes.sql:
-// a section starts at a #-#### heading whose text begins with one of these names (any case) and
-// runs to the next #-#### heading.
-const COACH_HEAD = /^#{1,4}[ \t]*(checklist review|dream outcome|conversation dynamics)/i;
-const ANY_HEAD = /^#{1,4}[ \t]/;
-function splitCoaching(md) {
-  const notes = [];
-  const coaching = [];
-  let inCoach = false;
-  for (const line of String(md || '').split('\n')) {
-    if (COACH_HEAD.test(line)) inCoach = true;
-    else if (ANY_HEAD.test(line)) inCoach = false;
-    (inCoach ? coaching : notes).push(line);
-  }
-  const tidy = (a) => a.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-  return { notes: tidy(notes), coaching: tidy(coaching) };
-}
-const joinNotes = (notes, coaching) => [notes, coaching].map((x) => String(x || '').trim()).filter(Boolean).join('\n\n');
-// Notes-mode calls (the plain note taker) have no coaching: never split those.
-const notesParts = (c) => (c.mode === 'notes' ? { notes: String(c.aiNotes || '').trim(), coaching: '' } : splitCoaching(c.aiNotes));
-
-// The notes as text you can paste anywhere: title, date and the notes.
-function noteMarkdown(c, body) {
-  const when = c.startedAt ? new Date(c.startedAt).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
-  const who = (c.attendees || []).map((a) => a.name || a.email).filter(Boolean);
-  const head = [`# ${c.title || 'Untitled call'}`, [when, who.length ? `With ${who.join(', ')}` : ''].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
-  // body: the text of one tab (Notes, Coaching, My notes). Without it: the whole notes.
-  return `${head}\n\n${String(body !== undefined ? body : (c.aiNotes || c.myNotes || '')).trim()}\n`;
-}
+// Splitting the coaching from the notes, and the notes as text: src/shared/notetext.js (the main process sends the same).
+const { splitCoaching, joinNotes, notesParts, noteMarkdown, sendText, sourceLine } = NoteText;
 
 function transcriptText(c, names = { me: 'You', them: 'Them' }) {
   return (c.transcript || []).map((s) => `${typeof s.at === 'number' ? `[${fmtClock(s.at)}] ` : ''}${s.speaker === 'me' ? names.me : s.speaker === 'them' ? names.them : s.speaker}: ${s.text}`).join('\n');
@@ -301,11 +279,12 @@ function notesFlowView(mode, label = 'Writing notes') {
   return wrap;
 }
 
-function notepad(c, { onSaved, extra = null, transcript = null, names } = {}) {
+// at: { view, find } of the same call's notepad before a redraw (wrap.at()), so the tab you were reading stays open.
+function notepad(c, { onSaved, extra = null, transcript = null, names, at = null } = {}) {
   const myLines = String(c.myNotes || '').split(/\r?\n/).map((l) => l.replace(/^\s*([-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
   const mine = new Set((c.notesMine || []).map(normLine));
-  let view = c.aiNotes ? 'notes' : 'mine';
-  let find = '';
+  let view = at?.view || (c.aiNotes ? 'notes' : 'mine');
+  let find = at?.find || '';
   const wrap = h('div', { class: 'notepad-wrap' });
   const status = h('span', { class: 'np-status', 'aria-live': 'polite' });
   const showSaved = (r) => {
@@ -313,23 +292,26 @@ function notepad(c, { onSaved, extra = null, transcript = null, names } = {}) {
     if (r && r.ok === false) { status.textContent = 'Not saved. Check your connection'; status.classList.add('bad'); } else { status.textContent = ''; status.classList.remove('bad'); }
   };
 
-  const saveMine = debounce((v) => call('calls:update', { id: c.id, patch: { myNotes: v } }).then(showSaved), 400);
+  let saving = Promise.resolve();
+  const save = (patch) => { saving = call('calls:update', { id: c.id, patch }).then(showSaved, () => {}); };
+  const saveMine = debounce((v) => save({ myNotes: v }), 400);
   let lastMd = c.aiNotes || '';
   // part: 'notes' or 'coaching', fixed when the editor is made. The other part is kept as it is,
-  // so typing in one tab can never drop the other (they're stored as one document).
-  const saveDoc = debounce((editor, part) => {
+  // so typing in one tab can never drop the other (they're stored as one document). other: that part's text, as it was
+  // when the editor was made: split again here, a heading typed or moved in this one would be counted into both.
+  const saveDoc = debounce((editor, part, other) => {
     const edited = htmlToMd(editor);
-    const cur = notesParts(c);
-    const md = part === 'coaching' ? joinNotes(cur.notes, edited) : joinNotes(edited, cur.coaching);
+    const md = part === 'coaching' ? joinNotes(other, edited) : joinNotes(edited, other);
     if (md === lastMd) return;
     lastMd = md;
     c.aiNotes = md; // so switching tabs and coming back shows what you wrote
-    call('calls:update', { id: c.id, patch: { aiNotes: md, notesMine: [...mine] } }).then(showSaved);
+    save({ aiNotes: md, notesMine: [...mine] });
     onSaved && onSaved();
   }, 700);
   // Save what's pending before the page changes (a tab, leaving the call).
-  const flush = () => { saveDoc.flush(); saveMine.flush(); };
+  const flush = () => { saveDoc.flush(); saveMine.flush(); return saving; };
   wrap.flush = flush;
+  wrap.at = () => ({ view, find });
   wrap.edits = () => [...mine]; // the lines you changed in the AI notes
 
   function paint(editor) {
@@ -386,6 +368,24 @@ function notepad(c, { onSaved, extra = null, transcript = null, names } = {}) {
       extra);
 
     if (view === 'transcript' && transcript) { wrap.replaceChildren(tabs, drawTranscript()); return; }
+    // Pointing at a line of the notes: a small button that goes to where it was said.
+    const src = h('button', { class: 'icon-btn np-src', title: 'Show where this was said', 'aria-label': 'Show where this was said', hidden: true, html: ICON.search, onclick: () => {
+      const row = transcript.children[Number(src.dataset.i)];
+      flush(); view = 'transcript'; find = ''; draw();
+      if (!row) return;
+      row.scrollIntoView({ block: 'center' });
+      row.classList.remove('said'); void row.offsetWidth; row.classList.add('said');
+    } });
+    const seen = new WeakMap(); // a block of the notes -> { text, i }
+    const pointAt = (e) => {
+      const el = e.target.closest?.('li, p, blockquote');
+      if (!el || !transcript || !(c.transcript || []).length) return;
+      const text = ownText(el);
+      if (seen.get(el)?.text !== text) seen.set(el, { text, i: sourceLine(text, c.transcript) });
+      const { i } = seen.get(el);
+      src.hidden = i < 0; src.dataset.i = i;
+      if (i >= 0) src.style.top = `${el.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 2}px`;
+    };
     if ((view === 'notes' || view === 'coaching') && c.aiNotes) {
       const part = view;
       const editor = h('div', { class: `notepad md${part === 'coaching' ? ' np-coaching' : ''}`, contenteditable: viewAs ? 'false' : 'true', spellcheck: 'true', html: renderMd(part === 'coaching' ? parts.coaching : parts.notes) });
@@ -401,8 +401,9 @@ function notepad(c, { onSaved, extra = null, transcript = null, names } = {}) {
           mine.add(normLine(ownText(block)));
           if (!/^H/.test(block.tagName)) block.classList.add('mine');
         }
-        saveDoc(editor, part);
+        saveDoc(editor, part, part === 'coaching' ? parts.notes : parts.coaching);
       });
+      editor.addEventListener('mouseover', pointAt);
       editor.addEventListener('paste', (e) => {
         e.preventDefault();
         const md = e.clipboardData.getData(CUE_MD_TYPE);
@@ -421,7 +422,7 @@ function notepad(c, { onSaved, extra = null, transcript = null, names } = {}) {
       });
       editor.addEventListener('focus', () => document.execCommand('defaultParagraphSeparator', false, 'p'));
       editor.addEventListener('blur', flush);
-      wrap.replaceChildren(tabs, editor);
+      wrap.replaceChildren(tabs, editor, src);
     } else {
       const ta = h('textarea', { class: 'notes notepad-raw', placeholder: c.status === 'live' ? 'Your notes. Type as you go; after the call the AI writes the rest around them.' : 'Add your own notes.', value: c.myNotes || '', oninput: (e) => { c.myNotes = e.target.value; saveMine(e.target.value); }, onblur: flush });
       wrap.replaceChildren(tabs, ta);

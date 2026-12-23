@@ -157,6 +157,17 @@ const ASK_STARTERS = [
   { label: 'Client complaints', q: 'What have clients complained about this month?' },
 ];
 
+// Questions a person keeps, on this computer: shown after the ready-made ones, here and in every docked box.
+const savedKey = () => `cue-ask-saved:${authState.user?.id || ''}`;
+const savedPrompts = () => { try { const l = JSON.parse(localStorage.getItem(savedKey())); return Array.isArray(l) ? l.filter((x) => typeof x === 'string') : []; } catch { return []; } };
+const keepPrompts = (list) => { try { localStorage.setItem(savedKey(), JSON.stringify(list.slice(0, 30))); return true; } catch { return false; } };
+const savePromptBtn = (q) => (viewAs ? null : h('button', { type: 'button', class: 'icon-btn askp-save', title: 'Save this question', 'aria-label': 'Save this question', html: ICON.plus, onclick: (e) => {
+  if (keepPrompts([q, ...savedPrompts().filter((x) => x !== q)])) { e.currentTarget.remove(); flash('Saved. It is with the suggestions now (type / in a chat to see them).'); } else flashError('Could not save it.');
+} }));
+const savedPromptChips = (cls, press, redraw) => savedPrompts().map((p) => h('span', { class: 'saved-prompt' },
+  h('button', { type: 'button', class: cls, title: p, onclick: () => press(p) }, p.length > 60 ? `${p.slice(0, 58).trimEnd()}…` : p),
+  h('button', { type: 'button', class: 'icon-btn', title: 'Remove', 'aria-label': `Remove “${p.slice(0, 40)}”`, html: ICON.x, onclick: () => { keepPrompts(savedPrompts().filter((x) => x !== p)); redraw(); } })));
+
 // The docked box's suggestions, for a folder or a call.
 const ASK_PROMPTS = {
   folder: [
@@ -286,8 +297,21 @@ function askCopyBtn(text) {
   return b;
 }
 // Under an answer: Copy, Retry, whether it was stopped, and the model that wrote it.
-const askTools = (m, retry) => h('div', { class: 'askp-tools' },
+// An answer that is an email (it has a Subject line) opens in Gmail, ready to look over and send. Nothing is sent from Cue.
+function askMailBtn(text, to) {
+  const at = /^[^\p{L}\n]*subject[^\p{L}\n]*:[ *_]*(.+)$/imu.exec(text);
+  if (!at) return null;
+  return h('button', { type: 'button', class: 'btn ghost', title: 'Opens a draft in your browser. Nothing is sent until you press Send there.', onclick: async () => {
+    const body = mdToPlain(text.slice(at.index + at[0].length)).trim();
+    const q = new URLSearchParams({ view: 'cm', fs: '1', ...(to ? { to } : {}), su: mdToPlain(at[1]).trim() });
+    if (encodeURIComponent(body).length < 6000) q.set('body', body);
+    else if (await copyText(body)) flash('The email is long, so its text is copied: paste it into the draft');
+    window.open(`https://mail.google.com/mail/?${q}`, '_blank', 'noopener');
+  } }, 'Open in Gmail');
+}
+const askTools = (m, retry, mailTo) => h('div', { class: 'askp-tools' },
   !m.error && m.text ? askCopyBtn(m.text) : null,
+  !m.error && m.text && mailTo != null ? askMailBtn(m.text, mailTo) : null,
   h('button', { type: 'button', class: 'icon-btn askp-retry', title: 'Retry', 'aria-label': 'Retry', html: ICON.refresh, onclick: () => retry(m) }),
   h('span', { class: 'askp-by' }, [m.stopped && m.text ? 'Stopped' : '', askModelName(m.model)].filter(Boolean).join(' · ')));
 
@@ -314,18 +338,18 @@ function askPending(m) {
   el.update();
   return el;
 }
-const askMsg = (m, retry) => (m.role === 'user'
-  ? h('div', { class: 'askp-msg me' }, h('div', { class: 'askp-bubble' }, m.text))
+const askMsg = (m, retry, mailTo) => (m.role === 'user'
+  ? h('div', { class: 'askp-msg me' }, savePromptBtn(m.text), h('div', { class: 'askp-bubble' }, m.text))
   : m.pending ? askPending(m)
   : h('div', { class: 'askp-msg ai ask-a' }, askOrb(),
       h('div', { class: 'askp-main' }, askSteps(m),
         m.error ? h('div', { class: 'askp-error' }, m.text)
           : m.text ? h('div', { class: 'md askp-md', html: renderMd(m.stopped ? askPartialMd(m.text) : m.text) })
           : h('div', { class: 'askp-thinking' }, 'Stopped before an answer.'),
-        h('div', { class: 'askp-foot' }, askUsed(m.used), askTools(m, retry)))));
+        h('div', { class: 'askp-foot' }, askUsed(m.used), askTools(m, retry, mailTo)))));
 
 // The messages of one chat, in a box that scrolls. retry(message): ask its question again.
-function askTalk(retry) {
+function askTalk(retry, mailTo = null) {
   const log = h('div', { class: 'askp-thread' });
   const body = h('div', { class: 'askp-body' }, log);
   // Messages that haven't changed keep their node, so focus or a text selection in an
@@ -352,7 +376,7 @@ function askTalk(retry) {
       const els = messages.map((m) => {
         const key = m.role === 'user' ? 'q' : m.pending ? 'wait' : 'answer';
         let s = shown.get(m);
-        if (!s || s.key !== key) { s = { key, el: askMsg(m, retry) }; shown.set(m, s); } else if (key === 'wait') s.el.update();
+        if (!s || s.key !== key) { s = { key, el: askMsg(m, retry, mailTo) }; shown.set(m, s); } else if (key === 'wait') s.el.update();
         return s.el;
       });
       for (const el of [...log.children]) if (!els.includes(el)) el.remove();
@@ -399,7 +423,7 @@ function askBox(scope, { label, running, ask }) {
 }
 
 // The Ask box docked at the bottom of a call or a folder (the Ask Cue page is askPage below).
-function askPanel({ callId = null, folderId = null, folderName = '' } = {}) {
+function askPanel({ callId = null, folderId = null, folderName = '', mailTo = null } = {}) {
   const scope = callId || `folder:${folderId}`;
   const about = callId ? 'this call' : folderName || 'this folder';
   if (!askThreads.has(scope)) askThreads.set(scope, []);
@@ -416,13 +440,19 @@ function askPanel({ callId = null, folderId = null, folderName = '' } = {}) {
     draw();
     watch(pending);
   }
-  const talk = askTalk((m) => { const a = askAgain(thread, m); if (a) ask(a.q, a.before); });
+  const talk = askTalk((m) => { const a = askAgain(thread, m); if (a) ask(a.q, a.before); }, mailTo);
   const field = askBox(scope, { label: `Ask about ${about}`, running, ask });
   field.input.placeholder = callId ? 'Ask about this call' : `Ask about the calls in ${about}`;
   const newChat = () => { askStop(running()); thread.length = 0; askClosed.delete(scope); draw(); field.input.focus(); };
   // The ready-made questions, while the cursor is in the box of an empty chat. Pressing one keeps it there.
-  const chips = h('div', { class: 'ask-chips', onmousedown: (e) => e.preventDefault() },
-    ASK_PROMPTS[callId ? 'call' : 'folder'].map((p) => h('button', { type: 'button', class: 'prompt-chip', onclick: () => { ask(p); field.input.focus(); } }, p)));
+  // In a chat that has begun, typing / brings them back.
+  const chips = h('div', { class: 'ask-chips', onmousedown: (e) => e.preventDefault() });
+  const press = (p) => { if (field.input.value === '/') { field.input.value = ''; askDrafts.delete(scope); } ask(p); field.input.focus(); };
+  const drawChips = () => {
+    chips.hidden = thread.length > 0 && field.input.value !== '/';
+    chips.replaceChildren(...ASK_PROMPTS[callId ? 'call' : 'folder'].map((p) => h('button', { type: 'button', class: 'prompt-chip', onclick: () => press(p) }, p)), ...savedPromptChips('prompt-chip', press, drawChips));
+  };
+  field.input.addEventListener('input', drawChips);
 
   // The chat opens in its own panel above the box, with a header and a close button.
   // Esc or a click anywhere outside closes it; "Show chat" opens it again.
@@ -439,7 +469,7 @@ function askPanel({ callId = null, folderId = null, folderName = '' } = {}) {
   function draw() {
     panel.hidden = !isOpen();
     reopen.hidden = !thread.length || isOpen();
-    chips.hidden = thread.length > 0;
+    drawChips();
     talk.draw(thread);
     field.sync();
   }
@@ -499,7 +529,9 @@ function askPage() {
   const bar = h('div', { class: 'askp-top' }, name);
 
   // A starter always starts its own chat (one still being answered carries on).
-  const starters = h('div', { class: 'askp-starters' }, ASK_STARTERS.map((s) => h('button', { type: 'button', class: 'askp-chip starter', title: s.q, onclick: () => { chat = null; ask(s.q); } }, s.label)));
+  const starters = h('div', { class: 'askp-starters' });
+  const drawStarters = () => starters.replaceChildren(...ASK_STARTERS.map((s) => h('button', { type: 'button', class: 'askp-chip starter', title: s.q, onclick: () => { chat = null; ask(s.q); } }, s.label)), ...savedPromptChips('askp-chip starter', (p) => { chat = null; ask(p); }, drawStarters));
+  drawStarters();
   const note = h('p', { class: 'askp-note' }, 'Cue searches the notes and transcripts and answers with where it found it. Private calls stay private.');
   const recent = h('div', { class: 'askp-recent' });
   const home = h('div', { class: 'askp-home' }, homeHead, starters, note, recent);
