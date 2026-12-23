@@ -860,7 +860,7 @@ async function renderCall(id) {
   // Talk time: you vs each person on the other side (when the call was split by speaker).
   const talk = c.talk || {};
   const talkTotal = (talk.you || 0) + (talk.speakers?.length ? talk.speakers.reduce((n, x) => n + x.ms, 0) : (talk.them || 0));
-  const talkLine = talkTotal > 20_000 ? [['You', talk.you || 0], ...(talk.speakers?.length ? talk.speakers.map((x) => [x.name.split(' ')[0], x.ms]) : [['Them', talk.them || 0]])]
+  const talkLine = talkTotal > 20_000 ? [['You', talk.you || 0], ...(talk.speakers?.length ? talk.speakers.map((x) => [/\d$/.test(x.name) || x.name.split(' ')[0].length < 3 ? x.name : x.name.split(' ')[0], x.ms]) : [['Them', talk.them || 0]])]
     .map(([n, ms]) => `${n} ${Math.round((ms / talkTotal) * 100)}%`).join(' · ') : null;
 
   // Files only show when there are some; drop a file anywhere on the page.
