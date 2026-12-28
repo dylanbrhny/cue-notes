@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-B2D21ozofP35Cwki4XSqkvdEPAMTGj22yn7NpMws4/I='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src https://vnukfvbmimakiotsanjv.supabase.co; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-LtxL1Wjv2Fhmhj1OA/yNgNBh8LLFpJXIz3vr2znpuas='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src https://vnukfvbmimakiotsanjv.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#070b16">
@@ -296,7 +296,7 @@ footer{border-top:1px solid var(--line)}
     <button class="who-c" id="who-team" aria-pressed="false">
       <span class="key">For the team</span>
       <span class="who-t">I’m on the Synapse team <span class="ar">→</span></span>
-      <span class="who-p">Everything clients have, plus the live sales coach, team calls and What wins. Sign in with your work email and the team PIN.</span>
+      <span class="who-p">Everything clients have, plus the live sales coach, team calls and What wins. Sign in with Google.</span>
       <span class="who-eq"><span>Live coach</span><span>Team calls</span><span>What wins</span></span>
     </button>
   </div>
@@ -376,7 +376,7 @@ footer{border-top:1px solid var(--line)}
       <div class="steps" style="margin-top:14px">
         <div class="step end"><span class="num">✓</span><div>
           <h4>Sign in</h4>
-          <p id="signin-line">Cue opens on its own. Sign in with your work email and the team PIN. The first time, Dylan approves your computer (it opens by itself once he does).</p></div>
+          <p id="signin-line">Cue opens on its own. Click <b>Continue with Google</b> and choose the Google account you were added to Cue with.</p></div>
         </div>
       </div>
       <p class="help">Stuck? Message your Synapse contact with a screenshot of what you see.</p>
@@ -418,8 +418,8 @@ footer{border-top:1px solid var(--line)}
   // ---- client or team ---------------------------------------------------------------------
   var gated = $('gated');
   var SIGNIN = {
-    client: 'Cue opens on its own. Click <b>Client</b>, then sign in with your email and the code from your Cue invite. Don’t have one? Ask your Synapse contact.',
-    team: 'Cue opens on its own. Sign in with your work email and the team PIN. The first time, Dylan approves your computer (it opens by itself once he does).'
+    client: 'Cue opens on its own. Click <b>Client sign-in</b>, then sign in with your email and the code from your Cue invite. Don’t have one? Ask your Synapse contact.',
+    team: 'Cue opens on its own. Click <b>Continue with Google</b> and choose the Google account you were added to Cue with.'
   };
   function choose(who) {
     gated.hidden = false;

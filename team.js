@@ -7,8 +7,54 @@
 // ---------------------------------------------------------------------------
 
 let signinAs = 'team'; // 'team' | 'client'
+let teamGoogle = true; // false: Google is switched off (supabase/048), so the team has its PIN and an admin approves each computer
+let teamPin = true;    // false: the PIN is closed, so no version of Cue takes it any more
+// Asked each time a page that depends on it is drawn; drawn again only when the answer is another one, or says what went wrong.
+async function readSignInWays(again) {
+  const r = await call('auth:ways').catch(() => null);
+  const was = teamGoogle;
+  teamGoogle = r?.google !== false;
+  teamPin = r?.pin !== false;
+  if (r?.error || teamGoogle !== was) again(r?.error);
+}
+async function signedInNow() {
+  authState = await call('auth:state');
+  renderAccount(); renderNav(); renderFolders(); renderTeamLive(); presetsChanged();
+  go({ view: 'home' });
+}
+const signinLinks = (...links) => h('div', { class: 'signin-links' }, links.map((l) => l && h('button', { class: 'link-like', type: 'button', onclick: l[1] }, l[0])));
+const signInAs = (who) => () => { stopGoogle(); signinAs = who; renderSignIn(); };
+const withoutSignIn = () => { stopGoogle(); sessionStorage.setItem('cue-offline', '1'); go({ view: 'home' }); };
+
+let googleTry = 0;         // counts the tries, so a late answer to one that was given up says nothing
+let googleWaiting = false; // Google is open in the browser
+function stopGoogle() { if (googleWaiting) { googleWaiting = false; googleTry += 1; call('auth:cancelGoogle'); } }
+async function startGoogle(other) {
+  const mine = googleTry += 1;
+  googleWaiting = true;
+  renderSignIn();
+  const r = await call('auth:signInGoogle', { other });
+  if (mine !== googleTry || r?.leaving) return; // (leaving: the web version, on its way to Google)
+  googleWaiting = false;
+  if (r?.ok) return signedInNow();
+  if ($view.querySelector('.google-signin')) renderSignIn(r?.error || 'Google sign-in failed. Try again.');
+}
+function renderGoogleSignIn(message) {
+  $view.replaceChildren(h('div', { class: 'signin google-signin' },
+    h('img', { class: 'signin-logo', src: 'assets/logo.svg', alt: '' }),
+    h('h1', {}, 'Sign in to your team'),
+    h('p', {}, 'Cue is Synapse Mfg’s in-house call coach and note taker.'),
+    h('div', { class: 'form-error', role: 'alert' }, message || ''),
+    h('button', { class: 'btn primary', type: 'button', disabled: googleWaiting, onclick: () => startGoogle(false) }, googleWaiting ? 'Waiting for Google…' : 'Continue with Google'),
+    h('p', { class: 'signin-note' }, googleWaiting ? 'Choose your account in the browser, then come back here.' : 'Use the Google account you were added to Cue with. Your calls, notes and presets are shared with the Synapse team.'),
+    googleWaiting ? signinLinks(['Cancel', () => { stopGoogle(); renderSignIn(); }])
+      : signinLinks(['Client sign-in', signInAs('client')], ['Use another Google account', () => startGoogle(true)], WEB ? null : ['Use without signing in', withoutSignIn])));
+}
+
 function renderSignIn(message) {
   const asClient = signinAs === 'client';
+  if (!asClient) readSignInWays((why) => { if (signinAs === 'team' && !googleWaiting && $view.querySelector('.signin') && !authState.user) renderSignIn(why || message); });
+  if (!asClient && teamGoogle) return renderGoogleSignIn(message);
   const email = h('input', { type: 'text', placeholder: asClient ? 'you@yourcompany.com' : 'you@synapsemfg.com', autocomplete: 'username', spellcheck: 'false' });
   const pin = asClient
     ? h('input', { type: 'text', placeholder: 'From your Cue invite', autocomplete: 'off', maxlength: '12', class: 'pin-input', spellcheck: 'false', style: 'text-transform:uppercase' })
@@ -24,9 +70,7 @@ function renderSignIn(message) {
     const r = await call('auth:signIn', { email: email.value, pin: pin.value, asClient });
     btn.disabled = false; btn.textContent = 'Sign in';
     if (!r.ok) { err.textContent = r.error; pin.value = ''; pin.focus(); return; }
-    authState = await call('auth:state');
-    renderAccount(); renderNav(); renderFolders(); renderTeamLive(); presetsChanged();
-    go({ view: 'home' });
+    await signedInNow();
   } },
   h('img', { class: 'signin-logo', src: 'assets/logo.svg', alt: '' }),
   h('h1', {}, asClient ? 'Sign in to Cue' : 'Sign in to your team'),
@@ -35,9 +79,7 @@ function renderSignIn(message) {
   h('div', { class: 'field' }, h('label', {}, asClient ? 'Invite code' : 'Team PIN'), pin),
   err, btn,
   h('p', { class: 'signin-note' }, asClient ? 'Use the email and the code from your Cue invite (your Synapse contact sends it).' : 'Your calls, notes and presets are shared with the Synapse team. Use your work email and the team PIN.'),
-  h('div', { class: 'signin-links' },
-    h('button', { class: 'link-like', type: 'button', onclick: () => { signinAs = asClient ? 'team' : 'client'; renderSignIn(); } }, asClient ? 'Synapse team sign-in' : 'Client sign-in'),
-    WEB || asClient ? null : h('button', { class: 'link-like', type: 'button', onclick: () => { sessionStorage.setItem('cue-offline', '1'); go({ view: 'home' }); } }, 'Use without signing in')));
+  signinLinks(asClient ? ['Synapse team sign-in', signInAs('team')] : ['Client sign-in', signInAs('client')], WEB || asClient ? null : ['Use without signing in', withoutSignIn]));
   $view.replaceChildren(form);
   setTimeout(() => email.focus(), 50);
 }
@@ -679,7 +721,7 @@ function deckMaker(s, keyInput, saveSetting) {
     h('div', { class: 'row' }, check, out));
 }
 
-// Admin: who's on the team, and the PIN.
+// Admin: who's on the team.
 // Admin: connect Google once and every teammate's calendar comes with it.
 async function teamCalendarPanel() {
   const st = await call('teamcal:status');
@@ -707,7 +749,6 @@ async function teamCalendarPanel() {
     err);
 }
 
-// Approved computers: each computer or browser has to be approved once.
 // Plays a scripted call through the real pipeline so every part of Cue can be
 // tried without a real prospect: the "Call detected" card, the widget, AI cues,
 // objections, coach tips, talk time, live notes, "Meeting over?" and the notes.
@@ -849,7 +890,7 @@ async function guidePanel() {
   const out = h('div', { class: 'test-out' });
   const input = h('input', { type: 'text', class: 'input', placeholder: st.set ? 'A code is set. Type a new one to change it' : 'e.g. synapse-clients-2026', autocomplete: 'off', style: 'flex:1' });
   return h('div', { class: 'panel' }, h('h3', {}, 'Install guide'),
-    h('div', { class: 'hint', style: 'margin-bottom:10px' }, 'cue.synapsemfg.com/download has the downloads and a step-by-step install guide (including the “Open Anyway” / “Run anyway” warnings). The team opens it with their work email and the team PIN. Clients open it with this code; it only opens the guide, not Cue itself.'),
+    h('div', { class: 'hint', style: 'margin-bottom:10px' }, 'cue.synapsemfg.com/download has the downloads and a step-by-step install guide (including the “Open Anyway” / “Run anyway” warnings). The team signs in to Cue with Google. Clients open the guide with this code; it only opens the guide, not Cue itself.'),
     h('div', { class: 'row', style: 'gap:8px;margin-bottom:8px' }, input,
       h('button', { class: 'btn primary', onclick: async () => { if (!input.value.trim()) return; const r = await call('guide:code', input.value.trim()); out.textContent = r.ok ? `Saved. Clients use: ${input.value.trim()}` : r.error; if (r.ok) input.value = ''; } }, 'Save code'),
       st.set ? h('button', { class: 'link-btn danger', onclick: async () => { if (!await askFirst({ title: 'Turn off client access to the install guide?', confirm: 'Turn off', danger: true })) return; const r = await call('guide:code', ''); say(out, r.ok ? 'Client access turned off.' : r.error, r.ok); } }, 'Turn off') : null),
@@ -859,10 +900,11 @@ async function guidePanel() {
 }
 
 async function devicesPanel() {
-  const list = await call('computers:list');
+  const [list] = await Promise.all([call('computers:list'), readSignInWays(() => {})]);
   if (!list?.length) throw new Error(NOT_LOADED); // this computer is always on the list
   setWaiting(list);
   const approve = (d) => (e) => sendAndRedraw(e.currentTarget, 'computers:set', { id: d.id, status: 'approved' });
+  const nextOnes = teamGoogle ? ' After this, a new computer or browser of theirs waits for your approval, also with Google.' : '';
   const revoke = (d, word, words) => async (e) => {
     const btn = e.currentTarget;
     if (await askFirst({ title: `${word} ${d.name}?`, words, confirm: word, danger: true })) await sendAndRedraw(btn, 'computers:set', { id: d.id, status: 'revoked' });
@@ -878,10 +920,12 @@ async function devicesPanel() {
   return h('div', { class: 'panel' },
     pending.length ? h('div', { class: 'part' }, h('div', { class: 'section-head' }, h('h3', {}, 'Waiting for approval'), h('span', { class: 'chip warn' }, pending.length)),
       pending.map((d) => setRow(d.email || d.owner, [d.email ? d.owner : null, d.name, `first seen ${agoText(d.createdAt || d.lastSeen)}`].filter(Boolean).join(' · '), h('div', { class: 'row' },
-        h('button', { class: 'btn ghost', onclick: revoke(d, 'Deny', 'It will be signed out right away, and can’t open Cue until you approve it.') }, 'Deny'),
+        h('button', { class: 'btn ghost', onclick: revoke(d, 'Deny', `It will be signed out right away, and can’t open Cue until you approve it.${nextOnes}`) }, 'Deny'),
         h('button', { class: 'btn', onclick: approve(d) }, 'Approve'))))) : null,
     h('div', { class: 'part' }, h('h3', {}, 'Devices'),
-      h('p', { class: 'hint' }, 'Cue only opens on computers and browsers you approve. Revoking one signs it out right away, including its Claude connector.'),
+      h('p', { class: 'hint' }, teamGoogle
+        ? 'A teammate who signs in with Google can use Cue on that computer right away. Revoking a computer signs it out right away, including its Claude connector, and that person’s next computers wait here for your approval. To keep a person out, remove them under People.'
+        : 'Cue only opens on computers and browsers you approve. Revoking one signs it out right away, including its Claude connector.'),
       adminTable(['Device', 'Person', 'Status', 'Last seen', ''], list.filter((d) => d.status !== 'pending').map((d) => h('tr', {},
         h('td', {}, h('span', { class: 'dev-cell' }, h('span', { class: 'ico', title: d.platform, html: d.platform === 'Web' ? ICON.globe : ICON.laptop }), h('span', { title: d.name }, d.name, d.thisDevice ? h('small', {}, 'this computer') : null))),
         h('td', { title: d.email }, d.owner),
@@ -890,7 +934,7 @@ async function devicesPanel() {
         h('td', { class: 'dim' }, agoText(d.lastSeen)),
         h('td', { class: 'row-btns' }, h('button', { class: 'icon-btn', title: 'Rename', 'aria-label': `Rename ${d.name}`, html: ICON.pen, onclick: rename(d) }),
           d.status === 'revoked' ? h('button', { class: 'btn ghost', onclick: approve(d) }, 'Re-approve')
-            : d.thisDevice ? null : h('button', { class: 'btn ghost', onclick: revoke(d, 'Revoke', 'It will be signed out right away, including its Claude connector.') }, 'Revoke')))), 'dev-table')));
+            : d.thisDevice ? null : h('button', { class: 'btn ghost', onclick: revoke(d, 'Revoke', `It will be signed out right away, including its Claude connector.${nextOnes}`) }, 'Revoke')))), 'dev-table')));
 }
 
 // How the live coach judges talk time (team-wide; Claude can change it too).
@@ -932,7 +976,7 @@ async function shareDomainPanel() {
 // Name, and the email under it, in Admin's tables.
 const personCell = (p, you) => h('td', {}, h('span', { class: 'person-cell' }, h('b', {}, p.name || p.email, you ? h('span', {}, ' (you)') : null), p.name ? h('small', {}, p.email) : null));
 async function adminPanel() {
-  const [members, devices] = await Promise.all([call('team:list'), call('computers:list').catch(() => [])]);
+  const [members, devices] = await Promise.all([call('team:list'), call('computers:list').catch(() => []), readSignInWays(() => {})]);
   if (!members?.length) throw new Error(NOT_LOADED); // the admin is always on the list
   const lastSeen = (m) => Math.max(0, ...(devices || []).filter((d) => d.email && d.email.toLowerCase() === m.email.toLowerCase()).map((d) => d.lastSeen || 0));
   const err = h('div', { class: 'form-error' });
@@ -961,15 +1005,15 @@ async function adminPanel() {
           }, true]])));
     })),
     waitingLine(),
-    h('form', { class: 'row pin-row', onsubmit: async (e) => {
+    teamGoogle && !teamPin ? null : h('form', { class: 'row pin-row', onsubmit: async (e) => {
       e.preventDefault();
       if (!/^\d{6,12}$/.test(pin.value)) { pinMsg.textContent = 'Use 6 to 12 digits.'; return; }
       const btn = e.submitter;
-      if (!await askFirst({ title: 'Change the team PIN?', words: 'Everyone else is signed out and signs back in with the new PIN. Tell the team first.', confirm: 'Change PIN' })) return;
+      if (!await askFirst({ title: 'Change the team PIN?', words: teamGoogle ? 'Everyone else is signed out. They sign back in with Google, or with the new PIN on an older version of Cue. Tell the team first.' : 'Everyone else is signed out and signs back in with the new PIN. Tell the team first.', confirm: 'Change PIN' })) return;
       const r = await sendOnce(btn, 'team:setPin', pin.value);
       btn.disabled = false;
       say(pinMsg, r.ok ? 'PIN changed. Tell the team.' : r.error, r.ok); pin.value = '';
-    } }, h('label', { class: 'lbl', for: 'team-pin' }, 'Team PIN'), pin, h('button', { class: 'btn', type: 'submit' }, 'Change PIN'), pinMsg));
+    } }, h('label', { class: 'lbl', for: 'team-pin' }, teamGoogle ? 'Team PIN (older versions of Cue)' : 'Team PIN'), pin, h('button', { class: 'btn', type: 'submit' }, 'Change PIN'), pinMsg));
 }
 
 // ---------------------------------------------------------------------------
