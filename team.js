@@ -838,6 +838,24 @@ function inviteText({ name, email, code }) {
     '2. Install it (the page shows what to click if your computer warns you)',
     `3. Sign in with ${email} and this code: ${code}`, '', 'Thanks!'].join('\n');
 }
+// For a teammate: there is no code, only the Google account with this address gets in.
+function teamInviteText({ name, email }) {
+  return [`Hi ${String(name || '').split(' ')[0] || 'there'},`, '',
+    'You’re invited to Cue, the app we use at Synapse to record meetings and write the notes.', '',
+    '1. Download it: https://cue.synapsemfg.com/download (choose “I’m on the Synapse team”)',
+    '2. Install it (the page shows what to click if your computer warns you)',
+    `3. Click Continue with Google and choose ${email}. Another Google account won’t work.`, '', 'Thanks!'].join('\n');
+}
+// The email, ready to look over: in Gmail as the person signed in to Cue, or to copy. Cue sends nothing itself.
+const inviteMailUrl = (to, text) => `https://mail.google.com/mail/?${new URLSearchParams({ ...(authState.user?.email ? { authuser: authState.user.email } : {}), view: 'cm', fs: '1', to, su: 'Your Cue invite', body: text })}`;
+// A client's code stays out of that address (browsers keep addresses): the click copies it, to paste into the draft.
+const inviteBox = (email, text, note, done, code) => h('div', { class: 'invite-box' },
+  h('b', {}, `Invite for ${email}`), h('pre', {}, text),
+  h('div', { class: 'row', style: 'gap:8px' },
+    h('a', { class: 'btn primary', href: inviteMailUrl(email, code ? text.replace(code, '[paste the code here]') : text), target: '_blank', rel: 'noopener', onclick: async () => { if (code) flash((await copyText(code)) ? 'Code copied: paste it into the email' : `Copy failed. The code is ${code}`); }, title: 'Opens a draft in your browser. Nothing is sent until you press Send there.' }, 'Open in Gmail'),
+    h('button', { class: 'btn', onclick: async (e) => { e.target.textContent = (await copyText(text)) ? 'Copied' : 'Copy failed'; } }, 'Copy message'),
+    h('span', { class: 'grow', style: 'font-size:12px;color:var(--text-3)' }, note),
+    h('button', { class: 'btn ghost', onclick: done }, 'Done')));
 let lastInvite = null; // its code is shown only once: it stays on the page, whatever redraws it, until Done
 async function clientsPanel() {
   const data = await call('clients:list');
@@ -849,13 +867,7 @@ async function clientsPanel() {
   const showInvite = (r, who) => {
     lastInvite = { r, who };
     const text = inviteText({ name: who.name, email: r.email, code: r.code });
-    out.replaceChildren(h('div', { class: 'invite-box' },
-      h('b', {}, `Invite for ${r.email}`), h('pre', {}, text),
-      h('div', { class: 'row', style: 'gap:8px' },
-        h('button', { class: 'btn primary', onclick: async (e) => { e.target.textContent = (await copyText(text)) ? 'Copied' : 'Copy failed'; } }, 'Copy message'),
-        h('a', { class: 'btn', href: `mailto:${encodeURIComponent(r.email)}?subject=${encodeURIComponent('Your Cue invite')}&body=${encodeURIComponent(text)}` }, 'Email it'),
-        h('span', { class: 'grow', style: 'font-size:12px;color:var(--text-3)' }, 'The code is shown only now. “New code” makes another.'),
-        h('button', { class: 'btn ghost', onclick: () => { lastInvite = null; out.replaceChildren(); } }, 'Done'))));
+    out.replaceChildren(inviteBox(r.email, text, 'Open in Gmail also copies the code: paste it where the email says, then press Send. The code is shown only now.', () => { lastInvite = null; out.replaceChildren(); }, r.code));
   };
   if (lastInvite) showInvite(lastInvite.r, lastInvite.who);
   const byOrg = new Map();
@@ -985,22 +997,30 @@ async function adminPanel() {
   const role = h('select', { class: 'input' }, h('option', { value: 'member' }, 'Member'), h('option', { value: 'admin' }, 'Admin'));
   const pin = h('input', { id: 'team-pin', type: 'password', inputmode: 'numeric', placeholder: 'New PIN', class: 'input pin-input', maxlength: '12' });
   const pinMsg = h('span', { class: 'saved' });
+  const invited = teamInvite && members.find((m) => m.email.toLowerCase() === teamInvite && !m.joinedAt);
   return h('div', { class: 'panel' }, h('h3', {}, 'Team'),
+    h('p', { class: 'hint' }, 'Invite a teammate by email. They sign in with that Google account and see every team call that isn’t private. For somebody at a client, use Clients below.'),
     h('form', { class: 'row add-member', onsubmit: async (e) => {
       e.preventDefault(); err.textContent = '';
       if (!name.value.trim() || !/^\S+@\S+\.\S+$/.test(email.value.trim())) { err.textContent = 'Enter a name and an email.'; return; }
-      const r = await sendOnce(e.submitter, 'team:setMember', { email: email.value, name: name.value, role: role.value });
+      const to = email.value.trim().toLowerCase();
+      // Already on the list: setMember would write over their name and role.
+      const there = members.find((m) => m.email.toLowerCase() === to);
+      if (there) { err.textContent = there.joinedAt ? `${there.name || to} is already on the team.` : `${there.name || to} is already invited. To email them again, use the three dots next to their name.`; return; }
+      const r = await sendOnce(e.submitter, 'team:setMember', { email: to, name: name.value.trim(), role: role.value });
       if (!r.ok) { err.textContent = r.error; return; }
+      teamInvite = to;
       document.activeElement.blur(); // a part somebody types in is not drawn again
       renderView();
-    } }, name, email, role, h('button', { class: 'btn', type: 'submit' }, 'Add')),
+    } }, name, email, role, h('button', { class: 'btn', type: 'submit' }, 'Invite')),
     err,
+    invited ? inviteBox(invited.email, teamInviteText(invited), 'They’re on the list. Press Send in Gmail to tell them.', () => { teamInvite = null; renderView(); }) : null,
     adminTable(['Person', 'Role', 'Last active', ''], members.map((m) => {
       const you = m.email === authState.user?.email;
       return h('tr', {}, personCell(m, you), h('td', {}, h('span', { class: 'chip' }, m.role === 'admin' ? 'Admin' : 'Member')),
         h('td', { class: 'dim' }, m.joinedAt ? agoText(lastSeen(m), 'Signed in') : 'Not signed in yet'),
         h('td', { class: 'row-btns' }, viewAsButton({ id: m.id, name: m.name, email: m.email, role: m.role }),
-          you ? null : moreButton(`More for ${m.name || m.email}`, (btn) => [['Remove', async () => {
+          you ? null : moreButton(`More for ${m.name || m.email}`, (btn) => [...(m.joinedAt ? [] : [['Email invite', () => { teamInvite = m.email.toLowerCase(); renderView(); }], 'line']), ['Remove', async () => {
             if (await askFirst({ title: `Remove ${m.name || m.email} from the team?`, words: 'Their calls stay; they lose access.', confirm: 'Remove', danger: true })) await sendAndRedraw(btn, 'team:removeMember', m.email);
           }, true]])));
     })),
@@ -1015,6 +1035,7 @@ async function adminPanel() {
       say(pinMsg, r.ok ? 'PIN changed. Tell the team.' : r.error, r.ok); pin.value = '';
     } }, h('label', { class: 'lbl', for: 'team-pin' }, teamGoogle ? 'Team PIN (older versions of Cue)' : 'Team PIN'), pin, h('button', { class: 'btn', type: 'submit' }, 'Change PIN'), pinMsg));
 }
+let teamInvite = null; // the teammate whose invite is on the page, until Done
 
 // ---------------------------------------------------------------------------
 // Folders (sidebar tree + folder page), Granola style
@@ -1491,18 +1512,22 @@ function privacyToggle(c) {
   } }, h('span', { html: priv ? ICON.lock : ICON.team }), priv ? 'Only me' : 'Team');
 }
 
-// Share link: anyone with it can read the notes and transcript until it's turned off.
-// One click makes the link (if there isn't one yet) and copies it.
+// Share link: anyone with it can read the notes and transcript until its time is up (72 hours
+// after it was last copied) or it's turned off.
+// One click makes the link, or starts the time of the one there is again, and copies it.
 async function copyShareLink(id) {
-  let share = await call('share:get', id).catch(() => null);
-  if (!share) {
-    const r = await call('share:create', id);
-    if (!r.ok) { flashError(r.error); return null; }
-    share = r;
+  let share = await call('share:create', id).catch((e) => ({ error: e.message }));
+  if (!share?.ok) {
+    const now = await call('share:get', id).catch(() => null); // looking at Cue as someone else: only reading works
+    if (!now) { flashError(share?.error); return null; }
+    share = now;
   }
   share.copied = await copyText(share.url);
   return share;
 }
+
+const shareEnds = (share) => (share.expiresAt ? new Date(share.expiresAt).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+const shareCopied = (share) => `Share link copied${share.expiresAt ? `. It works until ${shareEnds(share)}` : ''}`;
 
 // A small note at the bottom of the window ("Link copied"), with Undo when given. One at a time.
 function flash(text, undo, failed) {
@@ -1566,7 +1591,7 @@ function callContextMenu(e, c) {
   const many = ids.length > 1 ? ` ${ids.length} calls` : '';
   contextMenu(e, [
     many ? null : ['Open', () => go(c.status === 'live' && c.mine === false ? { view: 'monitor', id: c.id } : { view: 'call', id: c.id })],
-    done && !many ? ['Copy share link', async () => { const s = await copyShareLink(c.id); if (s) flash(s.copied ? 'Share link copied' : 'Link made, but copying failed. Use Share to see it.'); }] : null,
+    done && !many ? ['Copy share link', async () => { const s = await copyShareLink(c.id); if (s) flash(s.copied ? shareCopied(s) : 'Link made, but copying failed. Use Share to see it.'); }] : null,
     done && !many ? 'line' : null,
     done ? (c.archivedAt ? [`Unarchive${many}`, () => archiveCalls(ids, false)] : [`Archive${many}`, () => archiveCalls(ids, true)]) : null,
     done ? [`Delete${many}`, () => trashCalls(ids), true] : null,
@@ -1580,7 +1605,7 @@ const rowButton = (title, icon, fn) => h('button', { class: 'ra-btn', title, 'ar
 function rowActions(c) {
   if (!authState.user || isClientUser() || isLiveNow(c)) return null;
   return h('span', { class: 'row-actions' },
-    rowButton('Copy share link', 'link', async (e) => { const b = e.currentTarget; b.classList.add('busy'); const s = await copyShareLink(c.id); b.classList.remove('busy'); if (s) flash(s.copied ? 'Share link copied' : 'Link made, but copying failed. Use Share to see it.'); }),
+    rowButton('Copy share link', 'link', async (e) => { const b = e.currentTarget; b.classList.add('busy'); const s = await copyShareLink(c.id); b.classList.remove('busy'); if (s) flash(s.copied ? shareCopied(s) : 'Link made, but copying failed. Use Share to see it.'); }),
     c.archivedAt ? rowButton('Unarchive', 'unarchive', () => archiveCalls(actionIds(c.id), false)) : rowButton('Archive', 'archive', () => archiveCalls(actionIds(c.id), true)),
     rowButton('Delete', 'trash', () => trashCalls(actionIds(c.id))));
 }
@@ -1598,7 +1623,7 @@ function shareButton(c) {
     if (!share) return;
     fill(share);
     box.hidden = false;
-    flash(share.copied ? 'Share link copied' : 'Copying failed. The link is below.', null, !share.copied);
+    flash(share.copied ? shareCopied(share) : 'Copying failed. The link is below.', null, !share.copied);
   } }, h('span', { html: ICON.link }), label);
   const copy = async (url, el) => { el.textContent = (await copyText(url)) ? 'Copied' : 'Copy failed'; setTimeout(() => { el.textContent = 'Copy link'; }, 1500); };
   function fill(share) {
@@ -1614,7 +1639,7 @@ function shareButton(c) {
         flash('Link turned off');
       } }, 'Turn off'),
       h('button', { class: 'link-btn', onclick: () => { box.hidden = true; } }, 'Hide'),
-      h('div', { class: 'share-note' }, `${share.copied ? 'Link copied.' : 'The link is not copied yet: press Copy link.'} Opened ${share.views || 0} time${share.views === 1 ? '' : 's'}. Anyone with it can read the notes (including lines you typed) and the transcript until you turn it off. Emails never show; edit the notes first if something shouldn't be seen.`));
+      h('div', { class: 'share-note' }, `${share.copied ? 'Link copied.' : 'The link is not copied yet: press Copy link.'} Opened ${share.views || 0} time${share.views === 1 ? '' : 's'}. Anyone with it can read the notes (including lines you typed) and the transcript until ${share.expiresAt ? `${shareEnds(share)}, or until you turn it off. Pressing Share again gives it another 72 hours` : 'you turn it off'}. Emails never show; edit the notes first if something shouldn't be seen.`));
   }
   // Already shared: say so on the button.
   call('share:get', c.id).then((share) => { if (share) { btn.classList.add('on'); label.textContent = 'Shared'; btn.title = `Copy the link (opened ${share.views || 0} time${share.views === 1 ? '' : 's'})`; } }).catch(() => {});
