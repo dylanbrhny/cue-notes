@@ -111,7 +111,7 @@ function crmPanel(c, { flush, onSent, requests, onDismissed } = {}) {
     flush?.();
     const target = p.mode === 'update' ? { mode: 'update', taskId: p.existing?.taskId } : { mode: 'create', contactId: p.contact ? p.contact.id : null, whatId: p.deal ? p.deal.id : p.company?.id || null };
     const label = crmWhere(p);
-    const job = Promise.resolve().then(() => call('crm:push', { id: c.id, body: sendText(c, withCoaching), target, label })).catch((e) => ({ ok: false, error: e.message }));
+    const job = Promise.resolve().then(() => call('crm:push', { id: c.id, body: sendText(NoteText.withCombined(c), withCoaching), target, label })).catch((e) => ({ ok: false, error: e.message }));
     const entry = { job, label };
     crmSending.set(c.id, entry);
     job.then((r) => {

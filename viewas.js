@@ -50,7 +50,15 @@ function viewLessPrivate(rows, key) {
   }).filter((r) => r && !(typeof r.meetings === 'number' && r.meetings <= 0));
 }
 // A list that did not load is null, and stays null, so the page can say so.
-const viewCalls = (rows) => rows && viewList(rows).filter(viewCanSee).map(viewRow);
+// A meeting several people recorded is listed once, as the admin's own recording: here it is the one of who is previewed.
+function viewTheirs(c) {
+  if (!c?.recordedBy) return c;
+  const all = [c, ...viewList(c.others)];
+  const o = all.find((x) => x.ownerId === viewAs?.id);
+  const names = [...(o ? ['You'] : []), ...all.filter((x) => x !== o).map((x) => String(x.owner || 'a teammate').split(' ')[0])];
+  return { ...(o || c), recordedBy: names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : c.recordedBy };
+}
+const viewCalls = (rows) => rows && viewList(rows).map(viewTheirs).filter(viewCanSee).map(viewRow);
 
 async function viewAsCall(ch, arg) {
   const p = viewAs;

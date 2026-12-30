@@ -733,6 +733,23 @@ async function renderCall(id) {
     undoRewrite = before.aiNotes ? { id, ...before, template: r?.template || templateName } : null;
     if (route.view === 'call' && route.id === id) renderCall(id);
   };
+  // A teammate recorded this meeting too (src/shared/combined.js): one set of notes for both, and everybody's own beside it.
+  const both = c.combined || null;
+  const rewriteBoth = async () => {
+    await np?.flush?.();
+    if (both.edited && !await askFirst({ title: 'Write the combined notes again?', words: 'They were changed by hand, and those changes will be replaced. Each recording’s own notes stay.', confirm: 'Write again' })) return;
+    flash('Writing the combined notes…');
+    const r = await call('calls:combinedRewrite', id).catch((e) => ({ ok: false, error: e.message }));
+    if (!r?.ok) return flashError(r?.error || 'Couldn’t write them. Try again in a minute.');
+    if (route.view === 'call' && route.id === id) renderCall(id);
+  };
+  const splitBoth = async () => {
+    if (!await askFirst({ title: 'Is this a different meeting?', words: 'This recording goes back to being a call of its own, and Cue won’t combine it with the others again. Every recording keeps its own notes and transcript.', confirm: 'It’s a different meeting' })) return;
+    await np?.flush?.();
+    const r = await call('calls:split', id).catch((e) => ({ ok: false, error: e.message }));
+    if (!r?.ok) return flashError(r?.error || 'Couldn’t change that call. Try again in a minute.');
+    renderCall(id);
+  };
   const attach = async () => { const r = await call('files:attach', c.id); if (!r.ok) flashError(r.error); loadFiles(); };
   let menuOpenHere = false;
   let menuPage = 'main';
@@ -818,7 +835,9 @@ async function renderCall(id) {
       (templates || []).map((t) => h('button', { type: 'button', class: t.id === c.presetId ? 'on' : '', onclick: () => { menuOpenHere = false; drawMenu(); rewrite(t.id, t.name); } }, t.name))) : null,
     menuOpenHere && menuPage === 'meeting' ? meetingPop() : null,
     menuOpenHere && menuPage === 'main' ? h('div', { class: 'pop menu-pop right' },
-      menuItem(c.aiNotes ? 'Rewrite notes' : 'Write notes with AI', () => rewrite()),
+      menuItem(c.aiNotes ? (both ? 'Rewrite this recording’s notes' : 'Rewrite notes') : 'Write notes with AI', () => rewrite()),
+      both?.mayChange && !WEB && !viewAs ? menuItem(both.notes ? 'Rewrite the combined notes' : 'Write the combined notes', () => { menuOpenHere = false; drawMenu(); rewriteBoth(); }) : null,
+      both?.mayChange && !viewAs ? menuItem('Not the same meeting…', () => { menuOpenHere = false; drawMenu(); splitBoth(); }) : null,
       canRelink ? h('button', { type: 'button', onclick: (e) => { e.stopPropagation(); pickMeeting(); } }, c.calendarEvent ? 'Calendar meeting…' : 'Link to a calendar meeting…') : null,
       isClientUser() ? null : h('button', { type: 'button', onclick: (e) => { e.stopPropagation(); pickTemplate(); } }, 'Rewrite with another template…'),
       // A notes-only call graded against a coaching preset afterwards (src/renderer/grade.js).
@@ -828,8 +847,8 @@ async function renderCall(id) {
         ? menuItem(crmSent ? 'Update in Salesforce…' : 'Send to Salesforce…', () => { menuOpenHere = false; drawMenu(); crm.open(); }) : null,
       !crmOk && crmAsk && !viewAs && !isClientUser() && (c.aiNotes || c.myNotes) && c.status !== 'live' && c.status !== 'writing' && c.visibility !== 'private'
         ? crmAskItem(crmAsk, () => { menuOpenHere = false; drawMenu(); askCrm(); }) : null,
-      c.aiNotes || c.myNotes ? menuItem('Copy as Markdown', async () => { np?.flush?.(); const ok = await navigator.clipboard.writeText(noteMarkdown(c)).then(() => true, () => false); if (ok) flash('Notes copied as Markdown'); else flashError('Copy failed'); }) : null,
-      c.aiNotes || c.myNotes || (c.transcript || []).length ? menuItem('Download notes (.md)', () => { np?.flush?.(); downloadText(fileNameFor(c), `${noteMarkdown(c)}${(c.transcript || []).length ? `\n## Transcript\n\n${transcriptText(c, names)}\n` : ''}`); }) : null,
+      c.aiNotes || c.myNotes ? menuItem('Copy as Markdown', async () => { np?.flush?.(); const ok = await navigator.clipboard.writeText(noteMarkdown(NoteText.withCombined(c))).then(() => true, () => false); if (ok) flash('Notes copied as Markdown'); else flashError('Copy failed'); }) : null,
+      c.aiNotes || c.myNotes || (c.transcript || []).length ? menuItem('Download notes (.md)', () => { np?.flush?.(); downloadText(fileNameFor(c), `${noteMarkdown(NoteText.withCombined(c))}${(c.transcript || []).length ? `\n## Transcript\n\n${transcriptText(c, names)}\n` : ''}`); }) : null,
       authState.user && !isClientUser() ? menuItem('Attach files', attach) : null) : null);
   // The meeting list takes the keyboard when it opens (its first answer), and Escape closes it.
   const drawMenu = () => {
@@ -877,7 +896,7 @@ async function renderCall(id) {
     `${new Date(c.startedAt).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${timeOf(c.startedAt)}`,
     c.durationMs > 0 ? fmtDur(c.durationMs) : null,
     { first: 'First call', follow_up: 'Follow-up call', closing: 'Closing call', reschedule: 'Rescheduled' }[c.callType || c.analysis?._type] || null,
-    c.mine === false && c.owner ? c.owner.split(' ')[0] : null,
+    c.combined ? null : c.mine === false && c.owner ? c.owner.split(' ')[0] : null,
   ].filter(Boolean);
   // Talk time: you vs each person on the other side (when the call was split by speaker).
   const talk = c.talk || {};
@@ -929,6 +948,10 @@ async function renderCall(id) {
     } }, 'Choose the meeting')
       : h('button', { class: 'btn', onclick: () => relink({ confirm: true }) }, 'Yes, it is'),
     h('button', { class: 'btn', onclick: () => takeOff() }, c.calendarEvent.clash ? 'Neither' : 'Not this meeting')) : null;
+  // Nobody has to do anything about it: the notes are on their way.
+  const bothBar = both && !isClientUser() && (!both.notes || (both.state === 'waiting' && both.edited)) ? h('div', { class: 'banner undo-bar' },
+    h('span', { class: 'grow' }, both.notes ? 'There is more in the recordings of this meeting since the combined notes were changed by hand. Rewrite them from the … menu to add it.'
+      : `${both.recordedBy} recorded this meeting. Cue is putting the recordings together into one set of notes; until then, these are the notes from ${c.mine === false ? 'this one' : 'yours'}.`)) : null;
   // The same for someone who can look but not change it (the web, a teammate's call): why no company is on it.
   const heldNote = !canRelink && c.calendarEvent?.unconfirmed && !isClientUser() && c.status !== 'live' && c.status !== 'writing'
     ? h('div', { class: 'banner undo-bar' }, h('span', { class: 'grow' }, c.calendarEvent.clash
@@ -969,6 +992,8 @@ async function renderCall(id) {
     titleBox('Untitled call', c.title || '', saveTitle),
     h('div', { class: 'call-meta' },
       h('span', {}, metaBits.join(' · ')),
+      both ? h('span', {}, `Recorded by ${both.recordedBy.replace(/^You\b/, 'you')}`) : null,
+      both ? both.members.filter((m) => m.id !== c.id).map((m) => h('button', { class: 'link-btn meta-person', title: 'Its own notes, transcript and score', onclick: () => go({ view: 'call', id: m.id }) }, ico('calls'), m.mine ? 'My recording' : `${String(m.owner || 'Teammate').split(' ')[0]}’s recording`)) : null,
       otherPeople.slice(0, 3).map(personBit),
       otherPeople.length > 3 ? h('span', { title: otherPeople.slice(3).map(personName).join(', ') }, `+${otherPeople.length - 3}`) : null,
       crmChipBox,
@@ -983,7 +1008,7 @@ async function renderCall(id) {
     beatsBox,
     undoBar,
     gradeBar,
-    meetingBar, heldNote,
+    meetingBar, heldNote, bothBar,
     body,
     filesRow,
     authState.user && !isClientUser() && !viewAs && c.status !== 'live' && c.status !== 'writing' ? h('div', { class: 'ask-dock' }, askPanel({ callId: c.id, mailTo })) : null);

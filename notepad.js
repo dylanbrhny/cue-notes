@@ -283,7 +283,9 @@ function notesFlowView(mode, label = 'Writing notes') {
 function notepad(c, { onSaved, extra = null, transcript = null, names, at = null } = {}) {
   const myLines = String(c.myNotes || '').split(/\r?\n/).map((l) => l.replace(/^\s*([-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
   const mine = new Set((c.notesMine || []).map(normLine));
-  let view = at?.view || (c.aiNotes ? 'notes' : 'mine');
+  // A meeting a teammate recorded too: the notes made from all the recordings come first, this recording's own beside them.
+  const both = c.combined || null;
+  let view = at?.view || (both?.notes ? 'combined' : c.aiNotes ? 'notes' : 'mine');
   let find = at?.find || '';
   const wrap = h('div', { class: 'notepad-wrap' });
   const status = h('span', { class: 'np-status', 'aria-live': 'polite' });
@@ -308,8 +310,15 @@ function notepad(c, { onSaved, extra = null, transcript = null, names, at = null
     save({ aiNotes: md, notesMine: [...mine] });
     onSaved && onSaved();
   }, 700);
+  const saveBoth = debounce((editor) => {
+    const md = htmlToMd(editor);
+    if (md === both.notes || !md.trim()) return; // (emptied: the recordings still have their own)
+    both.notes = md;
+    save({ combinedNotes: md, combinedId: both.id });
+    onSaved && onSaved();
+  }, 700);
   // Save what's pending before the page changes (a tab, leaving the call).
-  const flush = () => { saveDoc.flush(); saveMine.flush(); return saving; };
+  const flush = () => { saveDoc.flush(); saveBoth.flush(); saveMine.flush(); return saving; };
   wrap.flush = flush;
   wrap.at = () => ({ view, find });
   wrap.edits = () => [...mine]; // the lines you changed in the AI notes
@@ -327,7 +336,7 @@ function notepad(c, { onSaved, extra = null, transcript = null, names, at = null
     const b = e.currentTarget;
     const parts = notesParts(c);
     const ok = view === 'transcript' ? await navigator.clipboard.writeText(transcriptText(c, names)).then(() => true, () => false)
-      : await copyRich(noteMarkdown(c, view === 'mine' ? (c.myNotes || '') : view === 'coaching' ? parts.coaching : parts.notes));
+      : await copyRich(noteMarkdown(c, view === 'combined' ? both.notes : view === 'mine' ? (c.myNotes || '') : view === 'coaching' ? parts.coaching : parts.notes));
     b.textContent = ok ? 'Copied' : 'Copy failed';
     setTimeout(() => { b.textContent = 'Copy'; }, 1400);
   } }, 'Copy');
@@ -355,16 +364,18 @@ function notepad(c, { onSaved, extra = null, transcript = null, names, at = null
     // Open on a tab with something in it: notes that are only coaching (e.g. the checklist
     // written when the AI couldn't run) open on Coaching, and the empty Notes tab is left out.
     const showNotes = !!c.aiNotes && (!!parts.notes || !parts.coaching);
+    if (view === 'combined' && !both?.notes) view = c.aiNotes ? 'notes' : 'mine';
     if (view === 'coaching' && !parts.coaching) view = 'notes';
     if (view === 'notes' && !showNotes && parts.coaching) view = 'coaching';
     const tabs = h('div', { class: 'np-tabs' },
-      showNotes ? tab('notes', 'Notes') : null,
+      both?.notes ? tab('combined', 'Combined notes') : null,
+      showNotes ? tab('notes', !both ? 'Notes' : c.mine === false ? `${String(c.owner || 'Teammate').split(' ')[0]}’s recording` : 'My recording') : null,
       c.aiNotes && parts.coaching ? tab('coaching', 'Coaching') : null,
       tab('mine', c.aiNotes ? 'My notes' : 'Notes'),
       transcript && (c.transcript || []).length ? tab('transcript', 'Transcript') : null,
       view === 'coaching' ? h('span', { class: 'np-hint', title: 'Checklist review, Dream outcome and Conversation dynamics stay inside Cue' }, 'For the rep. Share links leave this out.') : null,
       h('span', { class: 'np-key' }, status),
-      (view === 'transcript' || c.aiNotes || c.myNotes) ? copyBtn() : null,
+      (view === 'transcript' || view === 'combined' || c.aiNotes || c.myNotes) ? copyBtn() : null,
       extra);
 
     if (view === 'transcript' && transcript) { wrap.replaceChildren(tabs, drawTranscript()); return; }
@@ -386,9 +397,9 @@ function notepad(c, { onSaved, extra = null, transcript = null, names, at = null
       src.hidden = i < 0; src.dataset.i = i;
       if (i >= 0) src.style.top = `${el.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 2}px`;
     };
-    if ((view === 'notes' || view === 'coaching') && c.aiNotes) {
+    if (view === 'combined' || ((view === 'notes' || view === 'coaching') && c.aiNotes)) {
       const part = view;
-      const editor = h('div', { class: `notepad md${part === 'coaching' ? ' np-coaching' : ''}`, contenteditable: viewAs ? 'false' : 'true', spellcheck: 'true', html: renderMd(part === 'coaching' ? parts.coaching : parts.notes) });
+      const editor = h('div', { class: `notepad md${part === 'coaching' ? ' np-coaching' : ''}`, contenteditable: viewAs || (part === 'combined' && !both.mayChange) ? 'false' : 'true', spellcheck: 'true', html: renderMd(part === 'combined' ? both.notes : part === 'coaching' ? parts.coaching : parts.notes) });
       paint(editor);
       editor.addEventListener('input', (e) => {
         // After this input is done (a list can't be made in the middle of another edit).
@@ -398,9 +409,10 @@ function notepad(c, { onSaved, extra = null, transcript = null, names, at = null
         const at = sel && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
         const block = at && at.closest('li, p, h1, h2, h3, h4, blockquote');
         if (block && editor.contains(block) && normLine(ownText(block)) !== block.dataset.orig) {
-          mine.add(normLine(ownText(block)));
+          if (part !== 'combined') mine.add(normLine(ownText(block)));
           if (!/^H/.test(block.tagName)) block.classList.add('mine');
         }
+        if (part === 'combined') return saveBoth(editor);
         saveDoc(editor, part, part === 'coaching' ? parts.notes : parts.coaching);
       });
       editor.addEventListener('mouseover', pointAt);

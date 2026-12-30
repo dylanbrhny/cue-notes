@@ -136,7 +136,7 @@ function callRows(meetings, { showOwner = true, plain = false } = {}) {
     const who = callWho(c);
     const sub = [who.company && !c.title?.toLowerCase().includes(who.company.toLowerCase()) ? who.company : null,
       who.people.length ? who.people.slice(0, 2).join(', ') + (who.people.length > 2 ? ` +${who.people.length - 2}` : '') : null,
-      showOwner && c.mine === false && c.owner ? c.owner.split(' ')[0] : null].filter(Boolean).join(' · ');
+      c.recordedBy || (showOwner && c.mine === false && c.owner ? c.owner.split(' ')[0] : null)].filter(Boolean).join(' · ');
     const liveNow = isLiveNow(c);
     const row = h('button', { class: `call-item ${plain ? 'plain' : ''} ${selectedCalls.has(c.id) ? 'selected' : ''}`, 'data-call': c.id,
       onclick: (e) => onCallClick(e, c.id, () => go(watchable(c) ? { view: 'monitor', id: c.id } : { view: 'call', id: c.id })),

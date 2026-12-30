@@ -32,6 +32,10 @@
   // Notes-mode calls (the plain note taker) have no coaching: never split those.
   const notesParts = (c) => (c.mode === 'notes' ? { notes: String(c.aiNotes || '').trim(), coaching: '' } : splitCoaching(c.aiNotes));
 
+  // A meeting two of us recorded, with the notes made from both in place of this recording's own (its coaching stays):
+  // what leaves Cue for the meeting as a whole.
+  const withCombined = (c) => (c && c.combined && c.combined.notes ? { ...c, aiNotes: joinNotes(c.combined.notes, notesParts(c).coaching) } : c);
+
   // The notes as text you can paste anywhere: title, date and the notes.
   function noteMarkdown(c, body) {
     const when = c.startedAt ? new Date(c.startedAt).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
@@ -72,5 +76,5 @@
     return best;
   }
 
-  return { sourceLine, splitCoaching, joinNotes, notesParts, noteMarkdown, sendText, carryDynamics };
+  return { sourceLine, splitCoaching, joinNotes, notesParts, withCombined, noteMarkdown, sendText, carryDynamics };
 });
