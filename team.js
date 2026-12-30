@@ -831,10 +831,14 @@ async function contextPanel() {
 // each gets a personal code. They only ever see their own calls; the team sees
 // everything they record (in the Clients space).
 const orgKeyOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/)[0] || '';
+// Their own link: the download page greets them and shows only their steps. It lets nobody in; the sign-in does that.
+const inviteLink = (kind, name) => `https://cue.synapsemfg.com/download/#${kind}${firstName(name) ? `=${encodeURIComponent(firstName(name))}` : ''}`;
+const ourAddress = (email) => /@synapsemfg\.com$/i.test(email); // Google's list shows only these after Continue with Google
+const teamLink = (m) => inviteLink(ourAddress(m.email) ? 'team' : 'partner', m.name);
 function inviteText({ name, email, code }) {
   return [`Hi ${String(name || '').split(' ')[0] || 'there'},`, '',
     'You’re set up on Cue, the meeting note taker we use at Synapse. It records your calls and writes the notes for you, and your Synapse team sees them too.', '',
-    '1. Download it: https://cue.synapsemfg.com/download (choose “I’m a Synapse client”)',
+    `1. Open your invite and download Cue: ${inviteLink('client', name)}`,
     '2. Install it (the page shows what to click if your computer warns you)',
     `3. Sign in with ${email} and this code: ${code}`, '', 'Thanks!'].join('\n');
 }
@@ -842,18 +846,19 @@ function inviteText({ name, email, code }) {
 function teamInviteText({ name, email }) {
   return [`Hi ${String(name || '').split(' ')[0] || 'there'},`, '',
     'You’re invited to Cue, the app we use at Synapse to record meetings and write the notes.', '',
-    '1. Download it: https://cue.synapsemfg.com/download (choose “I’m on the Synapse team”)',
+    `1. Open your invite and download Cue: ${teamLink({ name, email })}`,
     '2. Install it (the page shows what to click if your computer warns you)',
-    `3. Click Continue with Google and choose ${email}. Another Google account won’t work.`, '', 'Thanks!'].join('\n');
+    `3. Click ${ourAddress(email) ? 'Continue with Google' : 'Use another Google account'} and choose ${email}. Another account won’t work.`, '', 'Thanks!'].join('\n');
 }
 // The email, ready to look over: in Gmail as the person signed in to Cue, or to copy. Cue sends nothing itself.
 const inviteMailUrl = (to, text) => `https://mail.google.com/mail/?${new URLSearchParams({ ...(authState.user?.email ? { authuser: authState.user.email } : {}), view: 'cm', fs: '1', to, su: 'Your Cue invite', body: text })}`;
 // A client's code stays out of that address (browsers keep addresses): the click copies it, to paste into the draft.
-const inviteBox = (email, text, note, done, code) => h('div', { class: 'invite-box' },
+const inviteBox = (email, text, link, note, done, code) => h('div', { class: 'invite-box' },
   h('b', {}, `Invite for ${email}`), h('pre', {}, text),
   h('div', { class: 'row', style: 'gap:8px' },
     h('a', { class: 'btn primary', href: inviteMailUrl(email, code ? text.replace(code, '[paste the code here]') : text), target: '_blank', rel: 'noopener', onclick: async () => { if (code) flash((await copyText(code)) ? 'Code copied: paste it into the email' : `Copy failed. The code is ${code}`); }, title: 'Opens a draft in your browser. Nothing is sent until you press Send there.' }, 'Open in Gmail'),
     h('button', { class: 'btn', onclick: async (e) => { e.target.textContent = (await copyText(text)) ? 'Copied' : 'Copy failed'; } }, 'Copy message'),
+    h('button', { class: 'btn', title: 'Their own page with the download and the steps. It lets nobody else in.', onclick: async (e) => { e.target.textContent = (await copyText(link)) ? 'Copied' : 'Copy failed'; } }, 'Copy link'),
     h('span', { class: 'grow', style: 'font-size:12px;color:var(--text-3)' }, note),
     h('button', { class: 'btn ghost', onclick: done }, 'Done')));
 let lastInvite = null; // its code is shown only once: it stays on the page, whatever redraws it, until Done
@@ -867,7 +872,7 @@ async function clientsPanel() {
   const showInvite = (r, who) => {
     lastInvite = { r, who };
     const text = inviteText({ name: who.name, email: r.email, code: r.code });
-    out.replaceChildren(inviteBox(r.email, text, 'Open in Gmail also copies the code: paste it where the email says, then press Send. The code is shown only now.', () => { lastInvite = null; out.replaceChildren(); }, r.code));
+    out.replaceChildren(inviteBox(r.email, text, inviteLink('client', who.name), 'Open in Gmail also copies the code: paste it where the email says, then press Send. The code is shown only now.', () => { lastInvite = null; out.replaceChildren(); }, r.code));
   };
   if (lastInvite) showInvite(lastInvite.r, lastInvite.who);
   const byOrg = new Map();
@@ -890,6 +895,7 @@ async function clientsPanel() {
       personCell(u), h('td', {}, orgName(u.org_key)), h('td', { class: 'dim' }, agoText(u.last_sign_in_at, 'Hasn’t signed in yet')),
       h('td', { class: 'row-btns' }, viewAsButton({ id: u.id, name: u.name || u.email, email: u.email, role: 'client', org: orgName(u.org_key) }),
         moreButton(`More for ${u.name || u.email}`, (btn) => [
+          ['Copy invite link', async () => flash((await copyText(inviteLink('client', u.name))) ? 'Invite link copied. They also need their code' : `Copy failed. The link is ${inviteLink('client', u.name)}`)],
           ['New code', async () => { const r = await sendOnce(btn, 'clients:invite', { name: u.name, email: u.email, orgKey: u.org_key, orgName: orgName(u.org_key) }); btn.disabled = false; if (r.ok) showInvite(r, u); else out.textContent = r.error; out.scrollIntoView({ block: 'nearest' }); }],
           'line',
           ['Remove', async () => { if (await askFirst({ title: `Remove ${u.email}?`, words: "They're signed out and can't sign in again. Their recorded calls stay with the team.", confirm: 'Remove', danger: true })) await sendAndRedraw(btn, 'clients:remove', u.email); }, true],
@@ -997,7 +1003,7 @@ async function adminPanel() {
   const role = h('select', { class: 'input' }, h('option', { value: 'member' }, 'Member'), h('option', { value: 'admin' }, 'Admin'));
   const pin = h('input', { id: 'team-pin', type: 'password', inputmode: 'numeric', placeholder: 'New PIN', class: 'input pin-input', maxlength: '12' });
   const pinMsg = h('span', { class: 'saved' });
-  const invited = teamInvite && members.find((m) => m.email.toLowerCase() === teamInvite && !m.joinedAt);
+  const invited = teamInvite && members.find((m) => m.email.toLowerCase() === teamInvite);
   return h('div', { class: 'panel' }, h('h3', {}, 'Team'),
     h('p', { class: 'hint' }, 'Invite a teammate by email. They sign in with that Google account and see every team call that isn’t private. For somebody at a client, use Clients below.'),
     h('form', { class: 'row add-member', onsubmit: async (e) => {
@@ -1006,7 +1012,7 @@ async function adminPanel() {
       const to = email.value.trim().toLowerCase();
       // Already on the list: setMember would write over their name and role.
       const there = members.find((m) => m.email.toLowerCase() === to);
-      if (there) { err.textContent = there.joinedAt ? `${there.name || to} is already on the team.` : `${there.name || to} is already invited. To email them again, use the three dots next to their name.`; return; }
+      if (there) { err.textContent = `${there.name || to} is already on the list. To invite them again, use the three dots next to their name.`; return; }
       const r = await sendOnce(e.submitter, 'team:setMember', { email: to, name: name.value.trim(), role: role.value });
       if (!r.ok) { err.textContent = r.error; return; }
       teamInvite = to;
@@ -1014,13 +1020,13 @@ async function adminPanel() {
       renderView();
     } }, name, email, role, h('button', { class: 'btn', type: 'submit' }, 'Invite')),
     err,
-    invited ? inviteBox(invited.email, teamInviteText(invited), 'They’re on the list. Press Send in Gmail to tell them.', () => { teamInvite = null; renderView(); }) : null,
+    invited ? inviteBox(invited.email, teamInviteText(invited), teamLink(invited), 'They’re on the list. Press Send in Gmail to tell them.', () => { teamInvite = null; renderView(); }) : null,
     adminTable(['Person', 'Role', 'Last active', ''], members.map((m) => {
       const you = m.email === authState.user?.email;
       return h('tr', {}, personCell(m, you), h('td', {}, h('span', { class: 'chip' }, m.role === 'admin' ? 'Admin' : 'Member')),
         h('td', { class: 'dim' }, m.joinedAt ? agoText(lastSeen(m), 'Signed in') : 'Not signed in yet'),
         h('td', { class: 'row-btns' }, viewAsButton({ id: m.id, name: m.name, email: m.email, role: m.role }),
-          you ? null : moreButton(`More for ${m.name || m.email}`, (btn) => [...(m.joinedAt ? [] : [['Email invite', () => { teamInvite = m.email.toLowerCase(); renderView(); }], 'line']), ['Remove', async () => {
+          you ? null : moreButton(`More for ${m.name || m.email}`, (btn) => [['Email invite', () => { teamInvite = m.email.toLowerCase(); renderView(); }], ['Copy invite link', async () => flash((await copyText(teamLink(m))) ? 'Invite link copied' : `Copy failed. The link is ${teamLink(m)}`)], 'line', ['Remove', async () => {
             if (await askFirst({ title: `Remove ${m.name || m.email} from the team?`, words: 'Their calls stay; they lose access.', confirm: 'Remove', danger: true })) await sendAndRedraw(btn, 'team:removeMember', m.email);
           }, true]])));
     })),

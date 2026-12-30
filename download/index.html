@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-LtxL1Wjv2Fhmhj1OA/yNgNBh8LLFpJXIz3vr2znpuas='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src https://vnukfvbmimakiotsanjv.supabase.co; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zhXqml3JjPofsCrXYtwNDFjX2dO4sgTXEidaRVy8WhE='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src https://vnukfvbmimakiotsanjv.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#070b16">
@@ -285,8 +285,8 @@ footer{border-top:1px solid var(--line)}
 <section class="sec" id="get" aria-labelledby="h-get">
   <span class="sec-tag">Download</span>
   <h2 class="sec-h" id="h-get">Which one are you?</h2>
-  <p class="sec-sub">It is the same app for both. What you see inside depends on how you sign in.</p>
-  <div class="who">
+  <p class="sec-sub" id="get-sub">It is the same app for both. What you see inside depends on how you sign in.</p>
+  <div class="who" id="who">
     <button class="who-c" id="who-client" aria-pressed="false">
       <span class="key">For clients</span>
       <span class="who-t">I’m a Synapse client <span class="ar">→</span></span>
@@ -432,6 +432,26 @@ footer{border-top:1px solid var(--line)}
     $('who-' + who).onclick = function () { choose(who); gated.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   });
   try { var w = localStorage.getItem('cue-who'); if (w === 'client' || w === 'team') choose(w); } catch (e) {}
+
+  // ---- a personal invite link: /download/#team=Pat, #partner=Pat (on the team with another company's address) or #client=Pat ----------------------------
+  // It only sets the page up for that person. It opens nothing: Cue lets in who is on its list.
+  function invited() {
+    var m = /^#(team|partner|client)(?:=([^&]{0,120}))?$/.exec(location.hash);
+    if (!m) return;
+    var name = '';
+    try { name = decodeURIComponent(m[2] || ''); } catch (e) {}
+    if (!/^[\p{L}\p{M}'’.-]{1,30}$/u.test(name)) name = '';   // one first name, never a sentence somebody made up
+    choose(m[1] === 'client' ? 'client' : 'team');
+    $('who').hidden = true;
+    $('h-get').textContent = (name ? name + ', you’re' : 'You’re') + ' invited to Cue';
+    $('get-sub').textContent = 'Download it for your computer, then follow the steps below. It takes a few minutes.';
+    $('signin-line').innerHTML = m[1] !== 'client'
+      ? 'Cue opens on its own. Click <b>' + (m[1] === 'partner' ? 'Use another Google account' : 'Continue with Google') + '</b> and choose the account with the email address your invite was sent to. Another account won’t work.'
+      : 'Cue opens on its own. Click <b>Client sign-in</b>, then use the email address your invite was sent to and the code in it.';
+    $('get').scrollIntoView();
+  }
+  invited();
+  window.addEventListener('hashchange', invited);
 
   // ---- Mac or Windows ---------------------------------------------------------------------
   var isMac = /Mac/i.test(navigator.platform || navigator.userAgent) && !/iPhone|iPad/.test(navigator.userAgent);
