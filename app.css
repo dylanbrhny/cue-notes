@@ -734,7 +734,7 @@ body:has(#view > .signin) #main { scrollbar-gutter: auto; background: var(--side
 .signin p { margin: 0 0 24px; color: var(--text-2); text-wrap: pretty; }
 .signin .form-error { margin-bottom: 16px; padding: 8px 12px; border-radius: var(--r-tag); background: var(--danger-soft); }
 .signin .btn { width: 100%; height: 36px; }
-.signin .pin-input { max-width: none; }
+.signin .code-input { max-width: none; }
 .signin p.signin-note { margin: 16px 0 0; font-size: var(--fs-meta); color: var(--text-3); }
 .signin-links { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 16px; font-size: var(--fs-meta); }
 @media (max-width: 820px) { .web .signin .btn { height: 40px; } }
@@ -1239,8 +1239,8 @@ textarea.notes { width: 100%; min-height: 96px; resize: vertical; }
 .cal-steps { display: grid; gap: 4px; margin: 12px 0; padding-left: 20px; font-size: var(--fs-control); color: var(--text-2); }
 .cal-manual { margin-top: 16px; font-size: var(--fs-control); color: var(--text-3); }
 .cal-manual summary { margin-bottom: 12px; cursor: pointer; }
-.pin-input { max-width: 140px; letter-spacing: 0.3em; font-variant-numeric: tabular-nums; }
-.pin-input::placeholder { letter-spacing: normal; text-transform: none; }
+.code-input { max-width: 140px; letter-spacing: 0.3em; font-variant-numeric: tabular-nums; }
+.code-input::placeholder { letter-spacing: normal; text-transform: none; }
 /* Admin: five tabs, each a column of flat parts, 36 apart with a line between (team.js). Tables use the whole
    width, forms and lists stop where they are easy to read. */
 #view[data-view="admin"] { max-width: 1440px; }
@@ -1275,8 +1275,6 @@ textarea.notes { width: 100%; min-height: 96px; resize: vertical; }
 .add-member .input { flex: 1; min-width: 0; }
 .add-member select.input { flex: 0 0 120px; }
 [data-view="admin"] .panel p.waiting-line { margin: 12px 0 0; }
-.pin-row { margin-top: 24px; }
-.pin-row .lbl { margin-right: 4px; }
 .ctx-row { font-size: var(--fs-control); }
 .ctx-row b { flex: none; width: 112px; }
 .ctx-row .dot { background: var(--text-off); }

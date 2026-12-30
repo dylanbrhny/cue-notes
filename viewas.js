@@ -11,7 +11,7 @@
 // Reads that pass through (then get filtered below). Anything not here or in VIEW_LOCAL
 // is refused while previewing.
 const VIEW_READS = new Set([
-  'app:info', 'auth:state', 'auth:ways', 'calendar:status', 'calendar:upcoming', 'call:state', 'call:liveNotes', 'call:transcript',
+  'app:info', 'auth:state', 'calendar:status', 'calendar:upcoming', 'call:state', 'call:liveNotes', 'call:transcript',
   'calls:list', 'calls:get', 'calls:archived', 'calls:search', 'calls:myPrivate', 'clients:list', 'coaching:get',
   'companies:list', 'companies:get', 'context:status', 'teamcal:status', 'demo:url', 'devices:list', 'computers:list',
   'files:list', 'files:open', 'folders:list', 'folders:meetings', 'keys:state', 'logos:get', 'notes:templates',

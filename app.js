@@ -367,7 +367,6 @@ const deviceBlocked = () => !!(authState.user && (!authState.device || authState
 function renderWaiting() {
   const d = authState.device;
   const revoked = d?.status === 'revoked';
-  if (d && !revoked) readSignInWays(() => { if (deviceBlocked()) renderWaiting(); });
   // A computer that waits asks again by itself every few seconds; one that was removed, or got no answer, has the button.
   const check = d && !revoked ? null : h('button', { class: 'btn primary', onclick: async () => { check.disabled = true; check.textContent = 'Checking…'; await call('computer:check').catch(() => {}); authState = await call('auth:state').catch(() => authState); renderNav(); renderFolders(); renderView(); } }, 'Check again');
   $view.replaceChildren(h('div', { class: 'signin' },
@@ -376,8 +375,7 @@ function renderWaiting() {
     h('p', {}, revoked
       ? 'An admin removed this computer from Cue. Ask Dylan to approve it again in Admin → Devices.'
       : d?.held ? `A computer was removed from Cue earlier, so this one has to be approved. Dylan can approve “${d.name}” in Cue → Admin → Devices. This page opens by itself once you are approved.`
-      : d && teamGoogle ? `“${d.name}” is not approved yet. Sign out and choose Continue with Google to use Cue on it right away, or ask Dylan to approve it in Cue → Admin → Devices.`
-      : d ? `For safety, each computer has to be approved once. Dylan can approve “${d.name}” in Cue → Admin → Devices. This page opens by itself once you are approved.`
+      : d ? `“${d.name}” is not approved yet. Sign out and choose Continue with Google to use Cue on it right away, or ask Dylan to approve it in Cue → Admin → Devices.`
         : 'One moment while Cue checks this computer is allowed.'),
     check,
     check ? h('div', { class: 'signin-links' }, h('button', { class: 'link-like', onclick: signOut }, 'Sign out')) : h('button', { class: 'btn', onclick: signOut }, 'Sign out')));
