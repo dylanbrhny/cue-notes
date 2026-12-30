@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zhXqml3JjPofsCrXYtwNDFjX2dO4sgTXEidaRVy8WhE='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src https://vnukfvbmimakiotsanjv.supabase.co; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-iYWEfnwo2BedrleFbC672+u2IOZRAdOT1fJ8vfo9nbI='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src https://vnukfvbmimakiotsanjv.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#070b16">
@@ -376,7 +376,8 @@ footer{border-top:1px solid var(--line)}
       <div class="steps" style="margin-top:14px">
         <div class="step end"><span class="num">✓</span><div>
           <h4>Sign in</h4>
-          <p id="signin-line">Cue opens on its own. Click <b>Continue with Google</b> and choose the Google account you were added to Cue with.</p></div>
+          <p id="signin-line">Cue opens on its own. Click <b>Continue with Google</b> and choose the Google account you were added to Cue with.</p>
+          <p id="pin-line" style="margin-top:8px">Does it ask for a <b>Team PIN</b>? Cue is still getting its latest update. Wait two minutes, right-click the Cue icon (top of the screen on a Mac, next to the clock on Windows), choose <b>Quit Cue</b>, then open Cue again.</p></div>
         </div>
       </div>
       <p class="help">Stuck? Message your Synapse contact with a screenshot of what you see.</p>
@@ -426,6 +427,7 @@ footer{border-top:1px solid var(--line)}
     $('who-client').setAttribute('aria-pressed', who === 'client' ? 'true' : 'false');
     $('who-team').setAttribute('aria-pressed', who === 'team' ? 'true' : 'false');
     $('signin-line').innerHTML = SIGNIN[who];
+    $('pin-line').hidden = who === 'client';   // the installer is older than the Google sign-in: its first start shows the PIN
     try { localStorage.setItem('cue-who', who); } catch (e) {}
   }
   ['client', 'team'].forEach(function (who) {
