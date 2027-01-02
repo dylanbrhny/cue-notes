@@ -33,7 +33,7 @@ function renderGoogleSignIn(message) {
   $view.replaceChildren(h('div', { class: 'signin google-signin' },
     h('img', { class: 'signin-logo', src: 'assets/logo.svg', alt: '' }),
     h('h1', {}, 'Sign in to your team'),
-    h('p', {}, 'Cue is Synapse Mfg’s in-house call coach and note taker.'),
+    h('p', {}, `Cue is Synapse Mfg’s in-house ${coached() ? 'call coach and note taker' : 'note taker'}.`),
     h('div', { class: 'form-error', role: 'alert' }, message || ''),
     h('button', { class: 'btn primary', type: 'button', disabled: googleWaiting, onclick: () => startGoogle(false) }, googleWaiting ? 'Waiting for Google…' : 'Continue with Google'),
     h('p', { class: 'signin-note' }, googleWaiting ? 'Choose your account in the browser, then come back here.' : 'Use the Google account you were added to Cue with. Your calls, notes and presets are shared with the Synapse team.'),
@@ -91,7 +91,7 @@ function renderAccount() {
     const dark = document.documentElement.dataset.theme === 'dark';
     menu.replaceChildren(h('p', {}, u.email),
       row('settings', 'Settings', () => go({ view: 'settings' })),
-      isClientUser() ? null : [row('presets', 'Presets', () => go({ view: 'presets' })), row('demo', 'Watch how Cue works', playDemo)],
+      isClientUser() ? null : [row('presets', coached() ? 'Presets' : 'Templates', () => go({ view: 'presets' })), coached() ? row('demo', 'Watch how Cue works', playDemo) : null],
       viewAs ? null : [h('hr'),   // looking at Cue as someone else changes nothing of yours
         row(dark ? 'sun' : 'moon', dark ? 'Light mode' : 'Dark mode', async () => {
           const theme = dark ? 'light' : 'dark';
@@ -160,7 +160,7 @@ function renderWatch() {
   $view.replaceChildren(
     h('h1', { class: 'page' }, 'Live'),
     h('p', { class: 'sub' }, list.length
-      ? 'Open a call to follow the transcript, checklist and talk time as it happens, and send a quiet nudge.'
+      ? (coached() ? 'Open a call to follow the transcript, checklist and talk time as it happens, and send a quiet nudge.' : 'Open a call to follow the transcript as it happens.')
       : 'Calls show up here the moment anyone on the team starts recording.'),
     list.length ? h('div', { class: 'folder-list' }, list.map(liveRow)) : empty(ICON.live, 'Nobody is on a call right now', 'This page updates by itself.'));
   if (list.length) watchTimer = setInterval(() => {
@@ -215,13 +215,13 @@ async function renderMonitor(id) {
     pageHead(r.meeting.title),
     h('div', { class: 'meta live-facts' }, h('span', { class: 'chip live' }, 'Live'), r.meeting.owner ? h('span', {}, r.meeting.owner) : null,
       r.meeting.presetName ? h('span', {}, r.meeting.presetName) : null, h('span', { id: 'mon-clock' }, fmtClock(Date.now() - r.meeting.startedAt))),
-    h('div', { id: 'mon-stats', class: 'wins-sum' }),
+    h('div', { id: 'mon-stats', class: 'wins-sum', hidden: !coached() }),
     h('div', { id: 'mon-alert' }),
-    h('form', { class: 'nudge-box', onsubmit: (e) => { e.preventDefault(); sendNudge(input.value); } }, input,
+    !coached() ? null : [h('form', { class: 'nudge-box', onsubmit: (e) => { e.preventDefault(); sendNudge(input.value); } }, input,
       h('button', { class: 'askp-send', type: 'submit', title: 'Send', 'aria-label': 'Send the nudge', html: ASK_ICON.send })),
     h('div', { class: 'quick' }, quick.map((q) => h('button', { class: 'prompt-chip', type: 'button', onclick: () => sendNudge(q) }, q))),
     status,
-    h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Checklist')), h('ul', { class: 'checks', id: 'mon-checks' })),
+    h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Checklist')), h('ul', { class: 'checks', id: 'mon-checks' }))],
     h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Live transcript')), h('div', { class: 'lines', id: 'mon-lines' },
       (r.meeting.transcript || []).map((s) => lineRow(s, null, false, mon.names))), h('div', { class: 'lines', id: 'mon-partial' })),
   );
@@ -234,10 +234,10 @@ function paintMonitor() {
   const stats = document.getElementById('mon-stats');
   const checks = document.getElementById('mon-checks');
   const alert = document.getElementById('mon-alert');
-  if (!stats) return;
+  if (!stats || (!s && !coached())) return;
   if (!s) { stats.replaceChildren(h('div', { class: 'placeholder' }, 'Waiting for the first update…')); return; }
-  stats.replaceChildren(coverage(s.done, s.total), dreamCard(s.dreamScore));
-  checks.replaceChildren(...(s.items || []).map((i) => checkRow(i, false)));
+  if (coached()) stats.replaceChildren(coverage(s.done, s.total), dreamCard(s.dreamScore));
+  checks?.replaceChildren(...(s.items || []).map((i) => checkRow(i, false)));
   const bits = [];
   if (s.objection) bits.push(h('div', { class: 'banner warn' }, h('span', { class: 'grow' }, h('b', {}, `Objection: ${s.objection.title}`), s.objection.quote ? ` “${s.objection.quote}”` : '')));
   if (s.pitchNudge) bits.push(h('div', { class: 'banner warn' }, `Cue told ${mon.names.me}: ${s.pitchNudge.text}`));
@@ -436,7 +436,7 @@ async function connectionsPanel(s) {
   const drawCrmAuto = (ctx) => crmAuto.replaceChildren(...(ctx?.salesforce && user?.role === 'admin' && !WEB && !viewAs ? [h('label', { class: 'toggle' },
     h('input', { type: 'checkbox', checked: s.crmAuto !== false, onchange: async (e) => { await call('settings:save', { crmAuto: e.target.checked }); s.crmAuto = e.target.checked; flash('Saved'); } }),
     h('span', { class: 'tx' }, h('b', {}, 'Put call notes in Salesforce by themselves'),
-      h('span', {}, 'About 10 minutes after a call with a prospect or a client, yours or a teammate’s, this Mac logs the notes on the contact and their deal. The coaching stays in Cue. When it isn’t certain which deal it was, the call waits on Home for you.')))] : []));
+      h('span', {}, 'About 10 minutes after a call with a prospect or a client, yours or a teammate’s, this Mac logs the notes on the contact and their deal. ', coached() ? 'The coaching stays in Cue. ' : '', 'When it isn’t certain which deal it was, the call waits on Home for you.')))] : []));
   // The team's are asked for over the network: the page doesn't wait for them.
   const ask = (ch) => call(ch).catch(() => null).then((r) => r || { failed: true });
   if (user) Promise.all([ask('teamcal:status'), ask('context:status')]).then(([team, ctx]) => { draw({ team, ctx }); drawCrmAuto(ctx); });
@@ -486,6 +486,9 @@ const ADMIN_PARTS = [
   ['keys', 'Keys', () => adminKeysPanel(), 'connections'],
   ['simulator', 'Simulator', () => simulatorPanel(), 'simulator'],
 ];
+// Without the coach: its settings and the scripted practice call are gone, the playbook and the research stay.
+const adminTabs = () => (coached() ? ADMIN_TABS : ADMIN_TABS.filter(([t]) => t !== 'simulator').map(([t, n]) => [t, t === 'coaching' ? 'Playbook' : n]));
+const adminParts = () => (coached() ? ADMIN_PARTS : ADMIN_PARTS.filter(([k]) => k !== 'simulator').map((p) => (p[0] === 'coaching' ? ['coaching', 'Before a call', () => researchPanel(), 'coaching'] : p)));
 let adminTab = 'people'; // stays while Cue is open
 const adminTabOf = (key) => ADMIN_PARTS.find((p) => p[0] === key)?.[3];
 const adminPart = (key) => [...$view.children].find((el) => el.dataset.admin === key);
@@ -500,7 +503,7 @@ function openAdminTab(tab) {
   adminTab = tab;
   for (const b of $view.querySelectorAll('.tab[data-tab]')) { b.classList.toggle('on', b.dataset.tab === tab); b.ariaCurrent = b.dataset.tab === tab ? 'true' : null; }
   adminTabInSight();
-  for (const [key] of ADMIN_PARTS) if (adminPart(key)) tagPart(key, adminPart(key));
+  for (const [key] of adminParts()) if (adminPart(key)) tagPart(key, adminPart(key));
 }
 // One part, or a line where it goes that says why it didn't load, with a button that loads only this one again.
 async function loadAdminPart(part) {
@@ -525,7 +528,7 @@ async function renderAdmin() {
   const show = () => { route.part = null; (first ? $view : adminPart(part)).scrollIntoView(); };
   if (part && open) { openAdminTab(adminTabOf(part)); show(); } else if (part) adminTab = adminTabOf(part);
   const ready = new Map();
-  const loads = ADMIN_PARTS.map(async (p) => {
+  const loads = adminParts().map(async (p) => {
     const el = await loadAdminPart(p);
     if (!fresh()) return;
     const old = adminPart(p[0]);
@@ -542,9 +545,9 @@ async function renderAdmin() {
   $view.replaceChildren(
     h('h1', { class: 'page' }, 'Admin'),
     h('p', { class: 'sub' }, 'Only you see this page. Changes here apply to everyone on the team; Grant and Christian can read team settings but can’t change them.'),
-    h('div', { class: 'tabs' }, ADMIN_TABS.map(([tab, name]) => h('button', { class: `tab ${tab === adminTab ? 'on' : ''}`, 'data-tab': tab, 'aria-current': tab === adminTab ? 'true' : null, onclick: () => openAdminTab(tab) },
+    h('div', { class: 'tabs' }, adminTabs().map(([tab, name]) => h('button', { class: `tab ${tab === adminTab ? 'on' : ''}`, 'data-tab': tab, 'aria-current': tab === adminTab ? 'true' : null, onclick: () => openAdminTab(tab) },
       name, tab === 'devices' ? h('span', { class: 'n', title: 'Waiting for approval' }, computersWaiting || '') : null))),
-    ...ADMIN_PARTS.map(([key, title]) => ready.get(key) || tagPart(key, h('div', { class: 'panel' }, h('h3', {}, title), bars('Loading…', 3)))));
+    ...adminParts().map(([key, title]) => ready.get(key) || tagPart(key, h('div', { class: 'panel' }, h('h3', {}, title), bars('Loading…', 3)))));
   adminTabInSight();
   if (part) setTimeout(show); // after the new page's jump to its top
 }
@@ -605,7 +608,7 @@ async function workspacePanel() {
   for (const [k, box] of Object.entries(boxes)) box.addEventListener('input', () => typed(k));
   return h('div', { class: 'panel' }, h('div', { class: 'section-head' }, h('h3', {}, 'Who we are and how we sell'), saved), stale,
     field('Company profile', profile, ws.shared ? 'Shared with the team.' : 'Saved on this computer until you sign in.'),
-    field('Sales playbook', knowledge, ws.knowledge ? 'Shared with the team. Cue coaches and grades calls against it.' : 'No playbook yet. Paste how your team sells (offer, prices, objections) and Cue will coach against it.'),
+    field('Sales playbook', knowledge, !coached() ? 'Shared with the team. Cue reads it when it writes briefs and notes, and answers questions.' : ws.knowledge ? 'Shared with the team. Cue coaches and grades calls against it.' : 'No playbook yet. Paste how your team sells (offer, prices, objections) and Cue will coach against it.'),
     !ws.knowledge && ws.bundledKnowledge ? h('div', { class: 'row', style: 'margin:-4px 0 12px' }, h('button', { class: 'link-btn', onclick: () => { knowledge.value = ws.bundledKnowledge; typed('knowledge'); } }, 'Copy the built-in playbook here to edit it')) : null);
 }
 
@@ -942,6 +945,15 @@ async function devicesPanel() {
         h('td', { class: 'row-btns' }, h('button', { class: 'icon-btn', title: 'Rename', 'aria-label': `Rename ${d.name}`, html: ICON.pen, onclick: rename(d) }),
           d.status === 'revoked' ? h('button', { class: 'btn ghost', onclick: approve(d) }, 'Re-approve')
             : d.thisDevice ? null : h('button', { class: 'btn ghost', onclick: revoke(d, 'Revoke', `It will be signed out right away, including its Claude connector.${nextOnes}`) }, 'Revoke')))), 'dev-table')));
+}
+
+// The one thing of the coach's settings that also serves the brief before a call.
+async function researchPanel() {
+  const c = await call('coaching:get');
+  return h('div', { class: 'panel' }, h('h3', {}, 'Before a call'),
+    h('label', { class: 'toggle' },
+      h('input', { type: 'checkbox', checked: c.prospect_research !== false, onchange: async (e) => { const r = await call('coaching:save', { prospect_research: e.target.checked }); if (r.ok) flash('Saved'); else flashError(r.error); } }),
+      h('span', { class: 'tx' }, h('b', {}, 'Research the prospect'), h('span', {}, 'A few minutes before a sales call, Cue reads their website, their brief and the team’s past calls with them.'))));
 }
 
 // How the live coach judges talk time (team-wide; Claude can change it too).

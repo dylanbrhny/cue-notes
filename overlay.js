@@ -175,6 +175,7 @@ const views = {
     const two = state.meetings; // booked for the same time: Cue asks which once the call starts
     const title = two ? 'Two meetings now' : state.event?.title || (chosen?.kind === 'notes' ? 'Take notes?' : 'Call detected');
     const where = state.app ? shortApp(state.app).replace(/^Google /, '') : state.event || two ? 'on your calendar' : '';
+    const plain = state.coaching === false; // no coach: one list of templates
     const options = (kind, label) => h('optgroup', { label }, (state.presets || []).filter((p) => (p.kind === 'notes') === (kind === 'notes')).map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name)));
     return [
       h('div', { class: 'note-row' },
@@ -185,10 +186,10 @@ const views = {
         // Not in the meeting yet: open it and record, in one press.
         state.event?.link && !state.app && !two ? h('button', { class: 'btn-ghost', title: 'Opens the meeting and starts recording', onclick: () => { call('shell:open', state.event.link); call('prompt:answer', { start: true, presetId: selectedPreset }); } }, 'Join') : null,
         h('button', { class: 'btn-go', onclick: () => call('prompt:answer', { start: true, presetId: selectedPreset }) }, 'Start'),
-        h('button', { class: `ib more-b ${showMore ? 'open' : ''}`, 'data-more': '', title: showMore ? 'Less' : 'More', 'aria-label': 'Preset and details', 'aria-expanded': String(showMore), html: ICON.up, onclick: () => { showMore = !showMore; render(); } }),
+        h('button', { class: `ib more-b ${showMore ? 'open' : ''}`, 'data-more': '', title: showMore ? 'Less' : 'More', 'aria-label': plain ? 'Template and details' : 'Preset and details', 'aria-expanded': String(showMore), html: ICON.up, onclick: () => { showMore = !showMore; render(); } }),
         ib('x', 'Not now', () => call('prompt:answer', { start: false }))),
       h('div', { class: 'note-more', hidden: !showMore },
-        h('select', { class: 'dlg-select', 'aria-label': 'Preset', onchange: (e) => { selectedPreset = e.target.value; call('prompt:preset', selectedPreset); render(); } }, options('coach', 'Coach me'), options('notes', 'Just take notes')),
+        h('select', { class: 'dlg-select', 'aria-label': plain ? 'Template' : 'Preset', onchange: (e) => { selectedPreset = e.target.value; call('prompt:preset', selectedPreset); render(); } }, plain ? (state.presets || []).map((p) => h('option', { value: p.id, selected: p.id === selectedPreset }, p.name)) : [options('coach', 'Coach me'), options('notes', 'Just take notes')]),
         promptMeetings(two), promptBrief(state.brief),
         state.focus && chosen && (state.focus.presets || []).includes(chosen.id) ? focusLine(state.focus) : null)];
   },
@@ -197,7 +198,7 @@ const views = {
 
   ready: () => dialog({
     title: 'Notes ready',
-    sub: state.callMode !== 'notes' ? `${state.done}/${state.total} beats covered${state.dreamScore != null ? ` · outcome ${state.dreamScore}%` : ''}` : (state.title || null),
+    sub: state.callMode !== 'notes' && state.coaching !== false ? `${state.done}/${state.total} beats covered${state.dreamScore != null ? ` · outcome ${state.dreamScore}%` : ''}` : (state.title || null),
     close: () => call('ready:dismiss'),
     primary: ['Open notes', () => { call('overlay:open-main', { view: 'call', id: state.callId }); call('ready:dismiss'); }],
   }),

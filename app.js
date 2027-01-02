@@ -26,6 +26,9 @@ let route = { view: 'home' };
 let liveState = null;
 let calls = [];
 let info = {};
+// A call's notes as one text, to copy or save: without the coach, an old call's review stays out of it.
+const wholeNotes = (c) => { const all = NoteText.withCombined(c); return coached() ? noteMarkdown(all) : sendText(all); };
+const coached = () => info.coaching !== false; // the live coach, grades, Learn and What wins (src/shared/features.js): off unless Cue was started with them
 const onMac = () => info.platform === 'darwin' || (WEB && /Mac/i.test(navigator.platform)); // which keys to name
 let presetsCache = null;
 let templatesCache = null;
@@ -187,7 +190,7 @@ async function renderStart() {
   if (key === startKey) return;
   startKey = key;
   if (isLive) {
-    $start.replaceChildren(h('button', { class: 'start-btn live', onclick: () => go({ view: 'live' }) }, h('span', { class: 'mark' }), liveState.snapshot.total ? `On a call · ${liveState.snapshot.done}/${liveState.snapshot.total}` : 'On a call'));
+    $start.replaceChildren(h('button', { class: 'start-btn live', onclick: () => go({ view: 'live' }) }, h('span', { class: 'mark' }), coached() && liveState.snapshot.total ? `On a call · ${liveState.snapshot.done}/${liveState.snapshot.total}` : 'On a call'));
     return;
   }
   const presets = presetsCache || (presetsCache = await call('presets:get'));
@@ -199,8 +202,9 @@ async function renderStart() {
   if (menuOpen) {
     const item = (icon) => (p) => h('button', { onclick: () => { menuOpen = false; startKey = ''; renderStart(); startCall({ presetId: p.id }); } },
       ico(icon), presetLabel(p.name));
-    const coach = presets.filter((p) => p.kind !== 'notes');
-    kids.push(h('div', { class: 'menu' },
+    const coach = coached() ? presets.filter((p) => p.kind !== 'notes') : [];
+    if (!coached()) kids.push(h('div', { class: 'menu' }, h('div', { class: 'menu-label' }, 'Start a call with'), [...presets, ...templates].map(item('calls'))));
+    else kids.push(h('div', { class: 'menu' },
       coach.length ? [h('div', { class: 'menu-label' }, 'Coach me'), ...coach.map(item('presets')), h('hr')] : null,
       h('div', { class: 'menu-label' }, 'Just take notes'), [...presets.filter((p) => p.kind === 'notes'), ...templates].map(item('calls')),
       // A call Cue didn't record (a recording or another tool's transcript), graded like a live one.
@@ -237,11 +241,11 @@ function renderNav() {
     onclick: () => go({ view: 'watch' }),
   }, ico('live'), 'Live', n ? h('span', { class: 'live-count' }, n) : null) : null;
   const client = isClientUser();
-  $nav.replaceChildren(item('home', 'Home', 'home'), client ? null : [live, authState.user ? item('ask', 'Ask Cue', 'chat') : null, item('learn', 'Learn', 'learn'), authState.user ? item('wins', 'What wins', 'trophy') : null]);
+  $nav.replaceChildren(item('home', 'Home', 'home'), client ? null : [live, authState.user ? item('ask', 'Ask Cue', 'chat') : null, coached() ? [item('learn', 'Learn', 'learn'), authState.user ? item('wins', 'What wins', 'trophy') : null] : null]);
   // Like the Master Inbox: where you work at the top, setup at the foot, then you (renderAccount in team.js).
   document.getElementById('foot-nav').replaceChildren(
     viewer()?.role === 'admin' ? item('admin', 'Admin', 'shield', computersWaiting, computersWaiting ? `Computers waiting for a yes: ${computersWaiting}` : null) : null,
-    authState.user ? null : item('presets', 'Presets', 'presets'),
+    authState.user ? null : item('presets', coached() ? 'Presets' : 'Templates', 'presets'),
     authState.configured ? null : item('settings', 'Settings', 'settings'));
   document.querySelector('.side-me')?.classList.toggle('on', ['settings', 'presets'].includes(route.view));
   if (WEB) renderPhoneBars(lit, client);
@@ -252,7 +256,7 @@ function renderPhoneBars(lit, client) {
   const item = (view, label, icon, live) => h('button', { class: lit(view) ? 'on' : '', 'aria-current': lit(view) ? 'page' : null, onclick: () => go({ view }) },
     h('span', { class: 'bb-ico' }, ico(icon), live ? h('i') : null), label);
   document.getElementById('bottom-bar').replaceChildren(item('home', 'Home', 'home'),
-    client ? null : [authState.user ? [item('watch', 'Live', 'live', teamLive.length), item('ask', 'Ask Cue', 'chat')] : null, item('learn', 'Learn', 'learn')],
+    client ? null : [authState.user ? [item('watch', 'Live', 'live', teamLive.length), item('ask', 'Ask Cue', 'chat')] : null, coached() ? item('learn', 'Learn', 'learn') : authState.user ? item('people', 'People', 'personTab') : null],
     h('button', { 'aria-controls': 'side', onclick: () => showSideMenu(true) }, h('span', { class: 'bb-ico' }, ico('menu')), 'More'));
   document.getElementById('bar-search').hidden = !authState.user;
   document.getElementById('bar-ask').hidden = !authState.user || client;
@@ -463,6 +467,7 @@ window.askFirst = ({ title, words, confirm, danger, input }) => new Promise((res
 });
 
 async function renderView() {
+  if (!coached() && ['wins', 'add', 'grade', 'learn'].includes(route.view)) route = { view: 'home' }; // the coach's own pages
   const v = route.view;
   pageSeq += 1;
   // The saved sign-in is still loading: don't flash the sign-in page.
@@ -521,7 +526,7 @@ async function renderHome() {
   if (calls.length) {
     const latest = calls[0];
     kids.push(h('h1', { class: 'page' }, 'Calls'), h('p', { class: 'sub' }, `${calls.length} call${calls.length === 1 ? '' : 's'} so far. Pick one on the left to see its notes.`));
-    const finished = calls.filter((c) => c.status === 'done' && c.total);
+    const finished = coached() ? calls.filter((c) => c.status === 'done' && c.total) : [];
     if (finished.length) {
       const avg = Math.round(100 * finished.reduce((a, c) => a + c.done / c.total, 0) / finished.length);
       kids.push(h('div', { class: 'coverage' }, h('span', { class: 'num' }, `${avg}%`), h('span', { class: 'txt' }, `average checklist coverage across ${finished.length} finished call${finished.length === 1 ? '' : 's'}`)));
@@ -530,11 +535,11 @@ async function renderHome() {
   } else {
     kids.push(h('div', { class: 'empty' },
       h('h1', {}, 'Cue runs quietly during your calls'),
-      h('p', {}, info.detectSupported
+      h('p', {}, !coached() ? 'When a Meet, Zoom, Teams or Slack call starts, a small card asks to take notes. Type your own as you go; Cue writes them up when the call ends.' : info.detectSupported
         ? 'When a Meet, Teams or Cal Video call starts, a small card appears in the corner with your checklist. It ticks items off as you say them and shows your answer when a prospect raises an objection.'
         : 'Start a call from the button on the left. A small card appears in the corner with your checklist, ticks items off as you say them, and shows your answer when a prospect raises an objection.'),
       h('div', { class: 'row', style: 'justify-content:center' },
-        h('button', { class: 'btn', onclick: () => go({ view: 'presets' }) }, 'Edit presets'),
+        h('button', { class: 'btn', onclick: () => go({ view: 'presets' }) }, coached() ? 'Edit presets' : 'Edit templates'),
         h('button', { class: 'btn primary', onclick: () => startCall({}) }, 'Start a call'))));
   }
   $view.replaceChildren(...kids);
@@ -570,11 +575,12 @@ function renderLive(full) {
         h('button', { class: 'btn primary', onclick: () => { pushNotes.flush(); call('call:stop'); } }, 'End call and write notes')),
       h('div', { class: 'meta live-facts' }, h('span', { class: 'chip live' }, 'Live'), liveState.app ? h('span', {}, liveState.app) : null, h('span', {}, s.presetName), h('span', { id: 'live-clock' }, fmtClock(Date.now() - s.startedAt))),
       h('div', { id: 'live-warn' }),
-      h('div', { id: 'live-coverage', class: 'wins-sum' }),
+      h('div', { id: 'live-coverage', class: 'wins-sum', hidden: !coached() }),
+      h('details', { class: 'section live-brief', id: 'live-brief', open: true, hidden: true }),
       h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Your notes')), liveNotesEl),
       h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Live notes'), h('span', { class: 'saved', id: 'live-people' })),
         h('div', { class: 'md live-notes', id: 'live-ai-notes' }, h('div', { class: 'placeholder' }, 'Cue writes these as the call goes, every couple of minutes.'))),
-      h('div', { class: 'section', style: s.items.length ? '' : 'display:none' }, h('div', { class: 'section-head' }, h('h2', {}, 'Checklist')), h('ul', { class: 'checks', id: 'live-checks' })),   // note-taking calls have no checklist
+      h('div', { class: 'section', style: s.items.length && coached() ? '' : 'display:none' }, h('div', { class: 'section-head' }, h('h2', {}, 'Checklist')), h('ul', { class: 'checks', id: 'live-checks' })),   // note-taking calls have no checklist
       h('div', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', {}, 'Live transcript')), h('div', { class: 'lines', id: 'live-lines' })),
       // Ask about the call while it's on, like Granola (the same chat carries on after the call).
       authState.user && !isClientUser() && !viewAs && liveState.callId ? h('div', { class: 'ask-dock' }, askPanel({ callId: liveState.callId })) : null,
@@ -608,6 +614,15 @@ function renderLive(full) {
     w ? h('div', { class: 'banner warn' }, w) : '');
   const pauseBtn = document.getElementById('live-pause');
   if (pauseBtn) pauseBtn.textContent = liveState.paused ? 'Resume' : 'Pause';
+  // Who they are, for as long as the call goes on (on the card too while there was a coach).
+  const briefEl = document.getElementById('live-brief');
+  const brief = coached() ? null : liveState.callBrief;
+  const briefKey = brief ? `${brief.id || brief.company}|${!!brief.unconfirmed}|${brief.text || ''}` : '';
+  if (briefEl && (briefEl.dataset.key || '') !== briefKey) {
+    briefEl.dataset.key = briefKey; briefEl.hidden = !brief;
+    const panel = brief && briefPanel(brief); panel?.classList.add('open');
+    briefEl.replaceChildren(...(brief ? [h('summary', { class: 'section-head' }, h('h2', {}, `About ${brief.company || 'them'}`), brief.unconfirmed ? h('span', { class: 'chip warn', title: 'The meeting your calendar shows now. It is not on this call until it is confirmed.' }, 'Not confirmed') : null), panel] : []));
+  }
   const checksKey = JSON.stringify(s.items.map((i) => [i.id, i.done, i.skipped, i.say]));
   const checksEl = document.getElementById('live-checks');
   if (checksEl.dataset.key !== checksKey) {
@@ -702,7 +717,7 @@ async function renderCall(id) {
   if (route.folder !== (c.folderId || null)) { route.folder = c.folderId || null; renderNav(); drawFolders(); }
 
   const saveTitle = debounce((v) => call('calls:update', { id, patch: { title: v } }).then(renderList), 400);
-  const coaching = c.mode !== 'notes' && (c.total || (c.checklist || []).length);
+  const coaching = coached() && c.mode !== 'notes' && (c.total || (c.checklist || []).length);
   const [shareBtn, shareBox] = shareButton(c) || [null, null];
   const names = c.mine === false && c.owner ? { me: c.owner.split(' ')[0], them: 'Them' } : { me: 'You', them: 'Them' };
 
@@ -779,7 +794,7 @@ async function renderCall(id) {
     if (!templates) {
       const [notesT, presets] = await Promise.all([call('notes:templates'), isClientUser() ? [] : call('presets:get')]);
       // Note templates; a coaching call can also be written up with another coaching preset.
-      templates = [...(notesT || []), ...(presets || []).filter((p) => p.kind === 'notes' || c.mode !== 'notes')].filter((p, i, all) => p && p.id && all.findIndex((x) => x.id === p.id) === i);
+      templates = [...(notesT || []), ...(presets || []).filter((p) => p.kind === 'notes' || c.mode !== 'notes' || !coached())].filter((p, i, all) => p && p.id && all.findIndex((x) => x.id === p.id) === i);
     }
     drawMenu();
   };
@@ -839,14 +854,14 @@ async function renderCall(id) {
       canRelink ? h('button', { type: 'button', onclick: (e) => { e.stopPropagation(); pickMeeting(); } }, c.calendarEvent ? 'Calendar meeting…' : 'Link to a calendar meeting…') : null,
       isClientUser() ? null : h('button', { type: 'button', onclick: (e) => { e.stopPropagation(); pickTemplate(); } }, 'Rewrite with another template…'),
       // A notes-only call graded against a coaching preset afterwards (src/renderer/grade.js).
-      c.mode === 'notes' && c.status === 'done' && !WEB && !viewAs && !isClientUser() && (c.transcript || []).length && (c.mine !== false || viewer()?.role === 'admin')
+      coached() && c.mode === 'notes' && c.status === 'done' && !WEB && !viewAs && !isClientUser() && (c.transcript || []).length && (c.mine !== false || viewer()?.role === 'admin')
         ? menuItem('Grade this call…', () => go({ view: 'grade', id })) : null,
       crmOk && !viewAs && !isClientUser() && (c.aiNotes || c.myNotes) && c.status !== 'live' && c.status !== 'writing'
         ? menuItem(crmSent ? 'Update in Salesforce…' : 'Send to Salesforce…', () => { menuOpenHere = false; drawMenu(); crm.open(); }) : null,
       !crmOk && crmAsk && !viewAs && !isClientUser() && (c.aiNotes || c.myNotes) && c.status !== 'live' && c.status !== 'writing' && c.visibility !== 'private'
         ? crmAskItem(crmAsk, () => { menuOpenHere = false; drawMenu(); askCrm(); }) : null,
-      c.aiNotes || c.myNotes ? menuItem('Copy as Markdown', async () => { np?.flush?.(); const ok = await navigator.clipboard.writeText(noteMarkdown(NoteText.withCombined(c))).then(() => true, () => false); if (ok) flash('Notes copied as Markdown'); else flashError('Copy failed'); }) : null,
-      c.aiNotes || c.myNotes || (c.transcript || []).length ? menuItem('Download notes (.md)', () => { np?.flush?.(); downloadText(fileNameFor(c), `${noteMarkdown(NoteText.withCombined(c))}${(c.transcript || []).length ? `\n## Transcript\n\n${transcriptText(c, names)}\n` : ''}`); }) : null,
+      c.aiNotes || c.myNotes ? menuItem('Copy as Markdown', async () => { np?.flush?.(); const ok = await navigator.clipboard.writeText(wholeNotes(c)).then(() => true, () => false); if (ok) flash('Notes copied as Markdown'); else flashError('Copy failed'); }) : null,
+      c.aiNotes || c.myNotes || (c.transcript || []).length ? menuItem('Download notes (.md)', () => { np?.flush?.(); downloadText(fileNameFor(c), `${wholeNotes(c)}${(c.transcript || []).length ? `\n## Transcript\n\n${transcriptText(c, names)}\n` : ''}`); }) : null,
       authState.user && !isClientUser() ? menuItem('Attach files', attach) : null) : null);
   // The meeting list takes the keyboard when it opens (its first answer), and Escape closes it.
   const drawMenu = () => {
@@ -899,7 +914,7 @@ async function renderCall(id) {
   // Talk time: you vs each person on the other side (when the call was split by speaker).
   const talk = c.talk || {};
   const talkTotal = (talk.you || 0) + (talk.speakers?.length ? talk.speakers.reduce((n, x) => n + x.ms, 0) : (talk.them || 0));
-  const talkLine = talkTotal > 20_000 ? [['You', talk.you || 0], ...(talk.speakers?.length ? talk.speakers.map((x) => [/\d$/.test(x.name) || x.name.split(' ')[0].length < 3 ? x.name : x.name.split(' ')[0], x.ms]) : [['Them', talk.them || 0]])]
+  const talkLine = coached() && talkTotal > 20_000 ? [['You', talk.you || 0], ...(talk.speakers?.length ? talk.speakers.map((x) => [/\d$/.test(x.name) || x.name.split(' ')[0].length < 3 ? x.name : x.name.split(' ')[0], x.ms]) : [['Them', talk.them || 0]])]
     .map(([n, ms]) => `${n} ${Math.round((ms / talkTotal) * 100)}%`).join(' · ') : null;
 
   // Files only show when there are some; drop a file anywhere on the page.
@@ -967,7 +982,7 @@ async function renderCall(id) {
     if (r?.ok === false) return flashError(r.error);
     if (route.view === 'call' && route.id === id) goBack();
   };
-  const filing = isClientUser() ? [] : [folderPicker(c), outcomePicker(c), privacyToggle(c), shareBtn].filter(Boolean);
+  const filing = isClientUser() ? [] : [folderPicker(c), coached() ? outcomePicker(c) : null, privacyToggle(c), shareBtn].filter(Boolean);
   const page = h('div', { class: 'call-page' },
     h('div', { class: 'call-top' },
       iconBtn('left', 'Back', goBack),
@@ -1392,8 +1407,10 @@ async function renderPresetsInner() {
   const versionsLink = h('button', { class: 'btn ghost', onclick: () => { versionsFor = versionsFor === presetEditing ? null : presetEditing; paintKept(); if (versionsFor) loadPresetHistory(true); } }, 'Earlier versions');
   const versionsList = h('div', { class: 'kept-list' });
   const about = h('p');
+  const T = coached() ? 'Presets' : 'Templates';
+  const plain = (x) => x.kind === 'notes' || !coached(); // its checklist and objections are kept, and not shown: there is no coach to use them
   const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  const sizeOf = (x) => (x.kind === 'notes' ? ['Notes template', count((x.sections || []).length, 'section')] : [count(x.checklist.length, 'beat'), count((x.objections || []).length, 'objection')]);
+  const sizeOf = (x) => (x.kind !== 'notes' && !coached() ? ['Sales call'] : x.kind === 'notes' ? ['Notes template', count((x.sections || []).length, 'section')] : [count(x.checklist.length, 'beat'), count((x.objections || []).length, 'objection')]);
   const paintKept = () => {
     const gone = goneRows();
     deletedTab.hidden = !gone.length && presetEditing !== '__deleted';
@@ -1427,24 +1444,24 @@ async function renderPresetsInner() {
       h('span', {}, x.name, h('small', {}, [...sizeOf(x), settings.defaultPresetId === x.id ? 'default' : null].filter(Boolean).join(' · '))))),
     h('div', { class: 'preset-adds' },
       h('button', { class: 'btn ghost sm', onclick: () => {
-        const np = { id: uniqueId('new-preset', presets), name: 'New preset', description: '', checklist: [], objections: [] };
+        const np = { id: uniqueId('new-preset', presets), name: coached() ? 'New preset' : 'New template', description: '', checklist: [], objections: [], ...(coached() ? {} : { kind: 'notes', sections: ['Summary', 'Key points', 'Next steps'] }) };
         change((list) => [...list, np], () => { presetEditing = np.id; });
-      } }, ico('plus'), 'New preset'),
+      } }, ico('plus'), coached() ? 'New preset' : 'New template'),
       h('button', { class: `btn ghost sm ai-tab ${presetEditing === '__ai' ? 'on' : ''}`, onclick: () => openPreset('__ai') }, ico('pen'), 'Write one with AI')),
     deletedTab);
 
   if (presetEditing === '__deleted') {
     $view.replaceChildren(
-      h('h1', { class: 'page' }, 'Presets'),
+      h('h1', { class: 'page' }, T),
       h('p', { class: 'sub' }, 'Deleted presets are kept. Bring one back and it returns to the list as it was.'),
       h('div', { class: 'presets-layout' }, tabs, h('div', {}, deletedList, keptErr)));
     return;
   }
 
   if (presetEditing === '__ai') {
-    const kind = h('select', { class: 'input', style: 'width:auto' }, h('option', { value: 'coach' }, 'Coaching preset (checklist + objections)'), h('option', { value: 'notes' }, 'Note-taking template'));
+    const kind = h('select', { class: 'input', style: 'width:auto' }, coached() ? h('option', { value: 'coach' }, 'Coaching preset (checklist + objections)') : null, h('option', { value: 'notes' }, 'Note-taking template'));
     const prev = genRequest || {};
-    kind.value = prev.kind || 'coach';
+    kind.value = coached() ? prev.kind || 'coach' : 'notes';
     const desc = h('textarea', { rows: 3, placeholder: 'e.g. Closing call for a manufacturer owner who already took a discovery call. Sell held meetings vs hiring an SDR, get the decision on the call.', value: prev.description || '' });
     const script = h('textarea', { rows: 5, placeholder: 'Optional: a script, call notes or a playbook section', value: prev.script || '' });
     const learn = h('input', { type: 'checkbox', checked: prev.fromCalls !== false });
@@ -1479,22 +1496,22 @@ async function renderPresetsInner() {
         ? questionsPanel(draft.preset.questions, (answers) => run({ ...genRequest, description: `${genRequest.description}\n\nAnswers to your questions:\n${answers}` }))
         : previewPanel(draft, saveNew, discardNew);
     $view.replaceChildren(
-      h('h1', { class: 'page' }, 'Presets'),
-      h('p', { class: 'sub' }, 'Describe a kind of call and Claude writes the preset using our profile, the closing playbook and, if you like, what actually came up on our recent calls. You review it before anything is saved.'),
+      h('h1', { class: 'page' }, T),
+      h('p', { class: 'sub' }, coached() ? 'Describe a kind of call and Claude writes the preset using our profile, the closing playbook and, if you like, what actually came up on our recent calls. You review it before anything is saved.' : 'Describe a kind of meeting and Claude writes the template. You review it before anything is saved.'),
       h('div', { class: 'presets-layout' }, tabs, h('div', {}, h('div', { class: 'panel' },
-        field('Make a', kind),
+        coached() ? field('Make a', kind) : null,
         field('What kind of call is it?', desc),
         field('Build it from', script),
         h('div', { class: 'pic-row' }, gp.button, gp.note, gp.pick),
         gp.strip,
-        h('label', { class: 'toggle' }, learn, h('span', { class: 'tx' }, h('b', {}, 'Learn from our recent calls'), h('span', {}, 'Reads the transcripts of our recent sales calls, won and lost, so the objections match what prospects really say.'))),
+        !coached() ? null : h('label', { class: 'toggle' }, learn, h('span', { class: 'tx' }, h('b', {}, 'Learn from our recent calls'), h('span', {}, 'Reads the transcripts of our recent sales calls, won and lost, so the objections match what prospects really say.'))),
         err,
         h('div', { class: 'gen-go' }, go1)),
       draftView)));
     return;
   }
 
-  if (!p) { $view.replaceChildren(h('h1', { class: 'page' }, 'Presets'), tabs); return; }
+  if (!p) { $view.replaceChildren(h('h1', { class: 'page' }, T), tabs); return; }
 
   // Improve the open preset with AI: the proposed changes are shown; Accept writes them.
   // The box takes as much as is pasted into it (notes, a message from someone, a long brief) and pictures.
@@ -1568,14 +1585,14 @@ async function renderPresetsInner() {
     h('div', { class: 'panel' },
       field('Use automatically for meetings titled', h('input', { type: 'text', value: csv(p.match), placeholder: 'e.g. intro, discovery, demo', oninput: (e) => { p.match = fromCsv(e.target.value); touch(); } }),
         'Comma separated. When a calendar meeting’s title has one of these words, Cue picks this preset for it.'),
-      p.kind === 'notes' ? null : h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Your talk share for this preset (%)'),
+      plain(p) ? null : h('div', { class: 'field' }, h('span', { class: 'lbl' }, 'Your talk share for this preset (%)'),
         h('div', { class: 'stage-grid' }, STAGES.map(([k, label]) => h('label', { class: 'stage-cell' }, h('span', {}, label),
           numIn(p.coaching?.talk_targets?.[k], teamCoach?.talk_targets?.[k], (v) => { const c = pc(); if (v == null) delete c.talk_targets[k]; else c.talk_targets[k] = v; })))),
         h('div', { class: 'hint' }, 'Leave a box empty to use the team target (shown faded). The card marks the target on the talk bar for each stage.')),
-      p.kind === 'notes' ? null : field('Longest monologue before a nudge (seconds)', numIn(p.coaching?.monologue_seconds, teamCoach?.monologue_seconds, (v) => { const c = pc(); if (v == null) delete c.monologue_seconds; else c.monologue_seconds = v; }),
+      plain(p) ? null : field('Longest monologue before a nudge (seconds)', numIn(p.coaching?.monologue_seconds, teamCoach?.monologue_seconds, (v) => { const c = pc(); if (v == null) delete c.monologue_seconds; else c.monologue_seconds = v; }),
         'Empty uses the team setting.')));
 
-  const wins = authState.user ? await call('wins:get').catch(() => null) : null;
+  const wins = coached() && authState.user ? await call('wins:get').catch(() => null) : null;
   const pst = wins?.stats?.[p.id];
   const beatStat = (id) => { const b = pst?.beats.find((x) => x.id === id); return b && (b.won.n || b.lost.n) ? h('span', { class: `beat-stat ${b.gap >= 30 ? 'good' : b.gap <= -20 ? 'bad' : ''}`, title: 'From won and lost sales calls (What wins)' }, `Won ${b.won.k}/${b.won.n} · Lost ${b.lost.k}/${b.lost.n}`) : null; };
   const itemBlocks = p.checklist.map((it, i) => h('div', { class: 'editor-block' },
@@ -1613,31 +1630,31 @@ async function renderPresetsInner() {
   };
   const name = h('h2', {}, p.name);
   $view.replaceChildren(
-    pageHead('Presets', savedLabel),
-    h('p', { class: 'sub' }, 'Coaching presets are a checklist of beats plus the objections to watch for. Note templates set the sections for note-only meetings. Pick one when a call starts.'),
+    pageHead(T, savedLabel),
+    h('p', { class: 'sub' }, coached() ? 'Coaching presets are a checklist of beats plus the objections to watch for. Note templates set the sections for note-only meetings. Pick one when a call starts.' : 'How the notes of each kind of meeting are laid out. Cue picks one by the meeting’s title; you can change it on the note.'),
     h('div', { class: 'presets-layout' }, tabs, h('div', {},
       h('div', { class: 'preset-head' }, h('div', { class: 'grow' }, name, about),
         versionsLink,
-        settings.defaultPresetId === p.id ? h('span', { class: 'chip' }, 'Default for detected calls')
+        settings.defaultPresetId === p.id ? h('span', { class: 'chip' }, coached() ? 'Default for detected calls' : 'Your usual')
           : h('button', { class: 'btn', onclick: async () => { const r = await call('settings:save', { defaultPresetId: p.id }); if (r?.ok === false) flashError(r.error); else renderPresets(); } }, 'Make default'),
         dotsMenu(['Duplicate', duplicate], presets.length > 1 ? ['Delete', remove, true] : null)),
       versionsList, keptErr,
       h('div', { class: 'panel' },
         field('Name', h('input', { type: 'text', value: p.name, oninput: (e) => { p.name = e.target.value; name.textContent = p.name; touch(); } })),
         field('What this call is for', h('textarea', { rows: 2, value: p.description || '', oninput: (e) => { p.description = e.target.value; touch(); } }), 'Helps the AI write better notes.')),
-      tryPanel,
-      improveRow, improveErr, improveDraft,
+      coached() ? tryPanel : null,
+      p.kind === 'notes' || coached() ? [improveRow, improveErr, improveDraft] : null,
       p.kind === 'notes' ? h('div', {},
         h('div', { class: 'section-head' }, h('h2', {}, 'Note sections')),
         h('div', { class: 'panel' }, field('Sections, one per line', h('textarea', { rows: 7, value: (p.sections || []).join('\n'), oninput: (e) => { p.sections = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean); touch(); } }), 'The notes after the meeting use these as headings, in this order.'))) : null,
-      p.kind === 'notes' ? null : h('div', { class: 'section-head' }, h('h2', {}, 'Checklist')),
-      p.kind === 'notes' ? null : itemBlocks,
-      p.kind === 'notes' ? null : h('button', { class: 'btn editor-add', onclick: () => { p.checklist.push({ id: uniqueId('beat', p.checklist), label: '', counts: '', phrases: [] }); redrawAt(p.checklist.length - 1, 'input'); } }, ico('plus'), 'Add a beat'),
-      p.kind === 'notes' ? null : h('div', { class: 'section-head' }, h('h2', {}, 'Objections')),
-      p.kind === 'notes' ? null : objBlocks,
-      p.kind === 'notes' ? null : h('button', { class: 'btn editor-add', onclick: () => { p.objections = p.objections || []; p.objections.push({ id: uniqueId('objection', p.objections), title: '', trigger: '', phrases: [], caveat: '', response: [], links: [] }); redrawAt(p.checklist.length + p.objections.length - 1, 'input'); } }, ico('plus'), 'Add an objection'),
+      plain(p) ? null : h('div', { class: 'section-head' }, h('h2', {}, 'Checklist')),
+      plain(p) ? null : itemBlocks,
+      plain(p) ? null : h('button', { class: 'btn editor-add', onclick: () => { p.checklist.push({ id: uniqueId('beat', p.checklist), label: '', counts: '', phrases: [] }); redrawAt(p.checklist.length - 1, 'input'); } }, ico('plus'), 'Add a beat'),
+      plain(p) ? null : h('div', { class: 'section-head' }, h('h2', {}, 'Objections')),
+      plain(p) ? null : objBlocks,
+      plain(p) ? null : h('button', { class: 'btn editor-add', onclick: () => { p.objections = p.objections || []; p.objections.push({ id: uniqueId('objection', p.objections), title: '', trigger: '', phrases: [], caveat: '', response: [], links: [] }); redrawAt(p.checklist.length + p.objections.length - 1, 'input'); } }, ico('plus'), 'Add an objection'),
       advanced,
-      h('div', { class: 'row' }, h('button', { class: 'link-btn danger', onclick: async () => {
+      !coached() ? null : h('div', { class: 'row' }, h('button', { class: 'link-btn danger', onclick: async () => {
         if (!await askFirst({ title: 'Replace all presets with the starter set?', words: presetHistory ? 'The ones you have now are kept, and can be brought back from Deleted or Earlier versions.' : 'Your edits will be lost.', confirm: 'Replace all', danger: true })) return;
         await presetSaveNow();
         const r = await call('presets:reset').catch(() => ({ ok: false }));
@@ -1720,7 +1737,7 @@ async function renderSettings() {
     h('p', { class: 'sub' }, isClientUser() ? 'Your account and how Cue listens to your calls.' : WEB ? 'Cue on the web: everything except recording calls. Recording, the call widget and audio live in the desktop app.' : `Each key and sign-in is only used with the service it belongs to${viewer()?.role === 'admin' ? '. Your Cue sign-in also reads the Master Inbox' : ''}.`),
     viewer()?.role === 'admin' ? h('div', { class: 'banner' },
       ico('shield'),
-      h('span', { class: 'grow' }, h('b', {}, 'Team settings are on the Admin page'), ' · coaching, playbook, presets, devices, calendars, share links, keys and the simulator'),
+      h('span', { class: 'grow' }, h('b', {}, 'Team settings are on the Admin page'), coached() ? ' · coaching, playbook, presets, devices, calendars, share links, keys and the simulator' : ' · who we are, devices, calendars, share links and keys'),
       h('button', { class: 'btn', onclick: () => go({ view: 'admin' }) }, 'Open')) : null,
     h('div', { class: 'panel', 'data-open': '' }, h('h3', {}, 'Appearance'),
       // A mode (Light, Dark or the computer's) and a colour on top. Same list as the Master Inbox.
@@ -1764,18 +1781,18 @@ async function renderSettings() {
       info.platform === 'darwin' ? setRow('Meeting windows', info.windowAccess ? 'Watching (Accessibility allowed)' : 'Off. Allow Cue under Accessibility so a meeting is spotted even with your mic muted.',
         info.windowAccess ? null : h('button', { class: 'btn allow', onclick: () => call('app:openAxSettings') }, 'Open Settings')) : null,
       toggle('recWidget', 'Show the recording widget', 'A small pill at the middle of the right edge of the screen while a call is recorded: the clock, and End when you point at it. It is hidden from most screen shares and recordings. A call Cue starts by itself always shows it.', false, true),
-      setRow('Cue card', 'One line above the recording widget. Click it to open the full card; the next call opens the way you left it. Drag the open card anywhere and it remembers the spot. It is hidden from screen shares.'),
+      !coached() ? null : setRow('Cue card', 'One line above the recording widget. Click it to open the full card; the next call opens the way you left it. Drag the open card anywhere and it remembers the spot. It is hidden from screen shares.'),
       isClientUser() ? null : toggle('autoStartMeetings', 'Start recording by itself when a calendar meeting begins', 'Only when you join on Meet, Zoom, Teams, Cal Video or Webex and someone from outside the team is invited. The recording widget shows right away, with End on it. Press End when you leave: a call you join in the same app soon after can be recorded too. Interviews, internal meetings and calls that are not on your calendar always ask first.', false, true),
-      locked ? null : toggle('autoStart', 'Start cues without asking', 'Skips the "Call detected" card for every call. A booked sales meeting starts with your default preset; other calls start as notes.'),
-      isClientUser() || locked ? null : setRow('Default preset', null, choose('defaultPresetId', presets.map((p) => [p.id, p.name]), true))),
+      locked ? null : toggle('autoStart', 'Start cues without asking', 'Skips the "Call detected" card for every call. ' + (coached() ? 'A booked sales meeting starts with your default preset; other calls start as notes.' : 'A booked sales meeting starts with your usual template.')),
+      isClientUser() || locked ? null : setRow(coached() ? 'Default preset' : 'Your usual template', null, choose('defaultPresetId', presets.map((p) => [p.id, p.name]), true))),
     WEB ? null : h('div', { class: 'panel' }, h('h3', {}, 'App'),
       locked ? null : toggle('launchAtLogin', 'Open Cue when you sign in to this computer', `Cue runs quietly in the ${info.platform === 'darwin' ? 'menu bar' : 'tray'}, ready for your next call${isClientUser() ? '' : ' and getting your pre-call briefs ready'}. It does not open a window or start recording.`),
       info.loginItem === 'requires-approval' && s.launchAtLogin ? h('div', { class: 'banner warn' }, 'macOS is not letting Cue open at login. Allow Cue under System Settings → General → Login Items.') : null,
       setRow('Data folder', info.dataDir || '')),
-    !authState.user || isClientUser() ? null : h('div', { class: 'panel' }, h('h3', {}, 'Tutorial'),
+    !coached() || !authState.user || isClientUser() ? null : h('div', { class: 'panel' }, h('h3', {}, 'Tutorial'),
       setRow('Watch how Cue works', 'The 90-second demo. Also in the menu under your name.', h('button', { class: 'btn allow', onclick: () => playDemo() }, ico('demo'), 'Watch'))),
     h('div', { class: 'panel' }, h('h3', {}, 'Keyboard shortcuts'), h('div', { class: 'keys' },
-      WEB ? null : [keyRow('Start or end a call', mac ? '⌥⌘C' : 'Ctrl Alt C'), keyRow('Open the Cue card, or shrink it to one line', mac ? '⇧⌘Space' : 'Ctrl Shift Space')],
+      WEB ? null : [keyRow('Start or end a call', mac ? '⌥⌘C' : 'Ctrl Alt C'), coached() ? keyRow('Open the Cue card, or shrink it to one line', mac ? '⇧⌘Space' : 'Ctrl Shift Space') : null],
       authState.user ? keyRow('Search your calls', mac ? '⌘K' : 'Ctrl K') : null)),
     accountPanel(),
   );

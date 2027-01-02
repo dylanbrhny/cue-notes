@@ -365,12 +365,13 @@ function notepad(c, { onSaved, extra = null, transcript = null, names, at = null
     // written when the AI couldn't run) open on Coaching, and the empty Notes tab is left out.
     const showNotes = !!c.aiNotes && (!!parts.notes || !parts.coaching);
     if (view === 'combined' && !both?.notes) view = c.aiNotes ? 'notes' : 'mine';
-    if (view === 'coaching' && !parts.coaching) view = 'notes';
-    if (view === 'notes' && !showNotes && parts.coaching) view = 'coaching';
+    const coachTab = !!parts.coaching && coached(); // without the coach an old call's review is kept with its notes, and not shown
+    if (view === 'coaching' && !coachTab) view = 'notes';
+    if (view === 'notes' && !showNotes && parts.coaching) view = coachTab ? 'coaching' : 'mine';
     const tabs = h('div', { class: 'np-tabs' },
       both?.notes ? tab('combined', 'Combined notes') : null,
       showNotes ? tab('notes', !both ? 'Notes' : c.mine === false ? `${String(c.owner || 'Teammate').split(' ')[0]}’s recording` : 'My recording') : null,
-      c.aiNotes && parts.coaching ? tab('coaching', 'Coaching') : null,
+      c.aiNotes && coachTab ? tab('coaching', 'Coaching') : null,
       tab('mine', c.aiNotes ? 'My notes' : 'Notes'),
       transcript && (c.transcript || []).length ? tab('transcript', 'Transcript') : null,
       view === 'coaching' ? h('span', { class: 'np-hint', title: 'Checklist review, Dream outcome and Conversation dynamics stay inside Cue' }, 'For the rep. Share links leave this out.') : null,

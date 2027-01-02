@@ -82,7 +82,7 @@ function crmPanel(c, { flush, onSent, requests, onDismissed } = {}) {
   }
 
   function draw(p) {
-    const coach = crmHasCoaching(c) ? h('input', { type: 'checkbox', class: 'crm-coach' }) : null;
+    const coach = coached() && crmHasCoaching(c) ? h('input', { type: 'checkbox', class: 'crm-coach' }) : null;
     const lines = [];
     if (p.mode === 'update') {
       const e = p.existing || {};

@@ -184,6 +184,10 @@ const ASK_PROMPTS = {
   ],
 };
 
+// Without the coach: what a note is for.
+const NOTE_PROMPTS = ['Write the follow-up email', 'List the action items with owners', 'What did we decide?', 'What did they care about most?'];
+const promptsFor = (kind) => (kind === 'call' && !coached() ? NOTE_PROMPTS : ASK_PROMPTS[kind]);
+
 const ASK_ICON = {
   send: lineIcon('M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z M21.854 2.147l-10.94 10.939', 'sends'),
   stop: '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>',
@@ -450,7 +454,7 @@ function askPanel({ callId = null, folderId = null, folderName = '', mailTo = nu
   const press = (p) => { if (field.input.value === '/') { field.input.value = ''; askDrafts.delete(scope); } ask(p); field.input.focus(); };
   const drawChips = () => {
     chips.hidden = thread.length > 0 && field.input.value !== '/';
-    chips.replaceChildren(...ASK_PROMPTS[callId ? 'call' : 'folder'].map((p) => h('button', { type: 'button', class: 'prompt-chip', onclick: () => press(p) }, p)), ...savedPromptChips('prompt-chip', press, drawChips));
+    chips.replaceChildren(...promptsFor(callId ? 'call' : 'folder').map((p) => h('button', { type: 'button', class: 'prompt-chip', onclick: () => press(p) }, p)), ...savedPromptChips('prompt-chip', press, drawChips));
   };
   field.input.addEventListener('input', drawChips);
 

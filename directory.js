@@ -165,7 +165,7 @@ function callRows(meetings, { showOwner = true, plain = false } = {}) {
 
 // The 90-second product demo, on Home until it's been watched or hidden.
 function demoCard() {
-  if (!authState.user) return null;
+  if (!authState.user || !coached()) return null; // the video shows the coach
   let hidden = false;
   try { hidden = localStorage.getItem('cue-demo-hidden') === '1'; } catch {}
   if (hidden) return null;
